@@ -42,7 +42,8 @@ export function isUsableJoinFix(
   const age = nowMs - c.timestampMs;
   // A fix stamped in the future is a clock fault; allow a few seconds of skew, no more.
   if (age < -5_000 || age > maxAgeMs) return false;
-  if (c.accuracyM !== null && (!Number.isFinite(c.accuracyM) || c.accuracyM > maxAccuracyM)) return false;
+  // Negative accuracy is how some platforms flag an invalid fix (review r1).
+  if (c.accuracyM !== null && (!Number.isFinite(c.accuracyM) || c.accuracyM < 0 || c.accuracyM > maxAccuracyM)) return false;
   return true;
 }
 
@@ -59,4 +60,71 @@ export function pickJoinFix(
 // the fix's own (clamped to now for small forward skew), never the moment of sending.
 export function joinPingTs(c: JoinFixCandidate, nowMs: number): number {
   return Math.min(c.timestampMs, nowMs);
+}
+
+// How long the stand-in waits for the join to settle before giving up (the screen itself settles
+// the join after 5 s whatever happened, so this only has to outlast that).
+export const JOIN_READY_WAIT_MS = 8_000;
+
+export type JoinStandInOutcome =
+  | 'engine_first' // the engine produced a fix first: nothing to stand in for
+  | 'cancelled' // the rider left, or the screen closed
+  | 'not_ready' // the join (and the rider's consent step) did not settle in time
+  | 'no_fix' // the phone has no recent, accurate enough position
+  | 'not_written' // the row already holds a position at least as new, or is not there: nothing sent
+  | 'sent';
+
+export interface JoinStandInDeps {
+  // Resolves true once the join row is written AND this rider has passed the consent step.
+  waitReady: () => Promise<boolean>;
+  engineHasFix: () => boolean;
+  cancelled: () => boolean;
+  lastKnown: () => Promise<JoinFixCandidate | null>;
+  quickFix: () => Promise<JoinFixCandidate | null>;
+  // Conditional store. True ONLY when a row was actually changed.
+  persist: (fix: JoinFixCandidate, ts: number) => Promise<boolean>;
+  send: (fix: JoinFixCandidate, ts: number) => void;
+  now: () => number;
+}
+
+// The whole stand-in sequence, with every effect injected so node can test the ordering.
+//
+// ORDER MATTERS (review r1):
+//  - after the join has settled: the server admits a sender only once their row carries the
+//    first-open mark, and a refused send is answered 202 and silently dropped; the store matches
+//    no row before the insert;
+//  - stored before sent, and sent ONLY when the store changed the row. That makes "a real join"
+//    the trigger (the row had no position, or an older one). Reopening the map mid-ride finds a
+//    position at least as new already stored, writes nothing and sends nothing, so a moving
+//    rider is never flipped to Stopped by their own stand-in.
+export async function runJoinStandIn(d: JoinStandInDeps): Promise<{ outcome: JoinStandInOutcome; source: 'last_known' | 'quick_fix' | 'none' }> {
+  const stop = (): JoinStandInOutcome | null =>
+    d.cancelled() ? 'cancelled' : d.engineHasFix() ? 'engine_first' : null;
+  let early = stop();
+  if (early) return { outcome: early, source: 'none' };
+  const ready = await d.waitReady().catch(() => false);
+  early = stop();
+  if (early) return { outcome: early, source: 'none' };
+  if (!ready) return { outcome: 'not_ready', source: 'none' };
+
+  let source: 'last_known' | 'quick_fix' | 'none' = 'none';
+  let fix = pickJoinFix([await d.lastKnown().catch(() => null)], d.now());
+  if (fix) source = 'last_known';
+  if (!fix) {
+    early = stop();
+    if (early) return { outcome: early, source };
+    fix = pickJoinFix([await d.quickFix().catch(() => null)], d.now());
+    if (fix) source = 'quick_fix';
+  }
+  early = stop();
+  if (early) return { outcome: early, source };
+  if (!fix) return { outcome: 'no_fix', source };
+
+  const ts = joinPingTs(fix, d.now());
+  const wrote = await d.persist(fix, ts).catch(() => false);
+  early = stop();
+  if (early) return { outcome: early, source };
+  if (!wrote) return { outcome: 'not_written', source };
+  d.send(fix, ts);
+  return { outcome: 'sent', source };
 }

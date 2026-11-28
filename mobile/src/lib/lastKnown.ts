@@ -129,6 +129,9 @@ export async function persistJoinPosition(rideId: string, lat: number, lng: numb
             .update({ last_lat: lat, last_long: lng, last_ping: iso })
             .eq('ride_id', rideId)
             .eq('account_id', uid)
+            // Review r1: never onto a row that carries a departure mark. A Leave that lands
+            // while this write is in flight nulls last_ping, which the next line would match.
+            .is('departed_at', null)
             .or(`last_ping.is.null,last_ping.lt.${iso}`)
             .select('account_id')
             .abortSignal(signal),

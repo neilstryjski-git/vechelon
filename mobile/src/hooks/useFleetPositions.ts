@@ -23,7 +23,13 @@ import {
 } from '../lib/selfHealthSignals';
 import { setActiveRide } from '../lib/activeRide';
 import { persistLastKnown, persistJoinPosition, LAST_KNOWN_WRITE_INTERVAL_MS } from '../lib/lastKnown';
-import { pickJoinFix, joinPingTs, JOIN_FIX_MAX_AGE_MS, JOIN_FIX_TIMEOUT_MS, type JoinFixCandidate } from '../lib/joinPosition';
+import {
+  runJoinStandIn,
+  JOIN_FIX_MAX_AGE_MS,
+  JOIN_FIX_TIMEOUT_MS,
+  JOIN_READY_WAIT_MS,
+  type JoinFixCandidate,
+} from '../lib/joinPosition';
 import { recordCounter, fullCaptureEvent, loadOperatorConfig } from '../lib/telemetry';
 import type { RideChannelStatus } from './useRideChannel';
 import { haversineDistanceM, LatLng } from '../lib/geo';
@@ -242,6 +248,9 @@ export function useFleetPositions(
   // D103: true once the roster has been read successfully (useRideRoster.rosterLoaded). Until
   // then a stored position without a name is "roster not here yet", not a stale roster.
   rosterLoaded = true,
+  // D104: true once this open's join has settled AND this rider has been through the first-ride
+  // consent step. The join-time stand-in position waits for it; the engine does not.
+  joinReady = false,
 ): {
   fleet: FleetParticipant[];
   myCoords: LatLng | null;
@@ -260,6 +269,8 @@ export function useFleetPositions(
   // the subscription (which would reset pings) when these props change.
   const rideIdRef = useRef(rideId);
   // D103: the roster refetch (useRideRoster.refetchRoster) for the stable callbacks below.
+  const joinReadyRef = useRef(joinReady); // D104: read by the stand-in without restarting the engine effect
+  joinReadyRef.current = joinReady;
   const onUnknownRiderRef = useRef(onUnknownRider);
   onUnknownRiderRef.current = onUnknownRider;
   rideIdRef.current = rideId;
@@ -705,36 +716,45 @@ export function useFleetPositions(
               accuracyM: typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : null,
             }
           : null;
-      let source: 'last_known' | 'quick_fix' | 'none' = 'none';
-      let fixFound: JoinFixCandidate | null = null;
-      try {
-        const lk = await bounded(() => Location.getLastKnownPositionAsync({ maxAge: JOIN_FIX_MAX_AGE_MS }), 3000);
-        fixFound = pickJoinFix([lk.kind === 'done' ? toCandidate(lk.value) : null], Date.now());
-        if (fixFound) source = 'last_known';
-        if (!fixFound && !engineHasFix && !joinFixCancelled) {
-          const cur = await bounded(
-            () => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      const result = await runJoinStandIn({
+        // Review r1: wait for the join row and the consent step. Polled (a ref, so the engine
+        // effect is not restarted by it); this runs with the map open, where timers work.
+        waitReady: async () => {
+          const deadline = Date.now() + JOIN_READY_WAIT_MS;
+          while (!joinReadyRef.current && Date.now() < deadline && !joinFixCancelled && !engineHasFix) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          return joinReadyRef.current;
+        },
+        engineHasFix: () => engineHasFix,
+        cancelled: () => joinFixCancelled,
+        lastKnown: async () => {
+          const r = await bounded(() => Location.getLastKnownPositionAsync({ maxAge: JOIN_FIX_MAX_AGE_MS }), 3000);
+          return r.kind === 'done' ? toCandidate(r.value) : null;
+        },
+        quickFix: async () => {
+          const r = await bounded(
+            () =>
+              Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.Balanced,
+                // Review r1: never raise the system "improve location accuracy" dialog from here.
+                mayShowUserSettingsDialog: false,
+              }),
             JOIN_FIX_TIMEOUT_MS,
           );
-          fixFound = pickJoinFix([cur.kind === 'done' ? toCandidate(cur.value) : null], Date.now());
-          if (fixFound) source = 'quick_fix';
-        }
-      } catch {
-        fixFound = null; // never throw into the engine start
-      }
-      const used = !!fixFound && !engineHasFix && !joinFixCancelled;
+          return r.kind === 'done' ? toCandidate(r.value) : null;
+        },
+        persist: (fix, ts) => persistJoinPosition(rideId, fix.lat, fix.lng, ts),
+        send: (fix, ts) =>
+          sendPositionLatest(rideId, { riderId: myRiderId, state: 'stopped', lat: fix.lat, lng: fix.lng, ts }),
+        now: () => Date.now(),
+      }).catch(() => ({ outcome: 'no_fix' as const, source: 'none' as const })); // never throw into the engine start
       // Outcome only, never coordinates (Pillar II §2).
       void logMeasurement({
         rideId,
         kind: 'app_state_change',
-        payload: { event: 'join_position', source, used, engine_first: engineHasFix },
+        payload: { event: 'join_position', outcome: result.outcome, source: result.source },
       });
-      if (!used || !fixFound) return;
-      const ts = joinPingTs(fixFound, Date.now());
-      // Stored first, so a phone that re-reads stored positions on the live ping finds it.
-      await persistJoinPosition(rideId, fixFound.lat, fixFound.lng, ts);
-      if (engineHasFix || joinFixCancelled) return;
-      sendPositionLatest(rideId, { riderId: myRiderId, state: 'stopped', lat: fixFound.lat, lng: fixFound.lng, ts });
     })();
     void startBgGeo((fix) => {
       engineHasFix = true; // D104: the stand-in is never sent after a real fix

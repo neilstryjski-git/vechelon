@@ -2289,3 +2289,30 @@ Departures from the ticket text:
 Tests: `tests/joinPosition.test.mjs` (7 cases). Unit suite 301 pass; tsc clean apart from the
 long-standing deepLinkAuth errors. Stacked on the D105 branch (it uses `bounded` and the
 latest-wins lane).
+
+### D104 review r1 (stride:task-reviewer: changes requested; 0 critical, 3 important, 5 minor)
+
+- IMPORTANT 1 and 2, FIXED: the stand-in was not ordered after the join. For a rider who already
+  had background permission it ran at once, before the join row existed: the store matched no row
+  and the send was refused by the server (answered 202, dropped). It now waits for the join to
+  settle and for this rider's consent step (`joinReady`, read through a ref so the engine effect
+  is not restarted), for up to 8 s.
+- IMPORTANT 3, FIXED: the quick fix no longer can raise the system location-accuracy dialog
+  (`mayShowUserSettingsDialog: false`).
+- Minor 4, FIXED: sent only when the store changed the row, so "a real join" is the trigger.
+  Reopening the map mid-ride writes nothing and sends nothing; a moving rider is not flipped to
+  Stopped by their own stand-in.
+- Minor 5, FIXED: the store never lands on a row carrying a departure mark.
+- Minor 6, FIXED for the stand-in: it waits for the first-ride consent step for THIS rider on this
+  open, not only the device's OS grant. The reviewer notes the ENGINE has the same per-device gap
+  (a second account on a phone that already granted background location starts sharing while
+  its explainer is still showing). That predates this ticket and is NOT changed here; raised to
+  the Senior PM.
+- Minor 7, FIXED: negative reported accuracy is refused.
+- Minor 8, FIXED: the sequence is now `runJoinStandIn` in `lib/joinPosition.ts` with injected
+  effects; 8 new tests cover join not settled, engine first at each step, leave mid-flight, a
+  store that changed nothing, and throwing lookups.
+- Consequence to know: a first-time rider who takes longer than 8 s on the explainer gets no
+  stand-in. They wait for the engine's first fix, as before.
+
+Tests: 15 in `tests/joinPosition.test.mjs`. Unit suite 312 pass.
