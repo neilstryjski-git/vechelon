@@ -25,6 +25,10 @@ same symptom, resolved then by setting the phones to Unrestricted; waking the sc
 seconds before the unlock would also explain the release. The logs cannot tell the three apart.
 Senior PM could not verify whether the phone had data and said to assume it did. Opened as
 **D105** (Stride id 9697, Backlog).
+Senior PM afterwards: the phone did have mobile data; he checked the weather in the dog park
+and saw the Vechelon map draw the route. The log shows Vechelon in the foreground only at
+19:32 to 19:35 UTC and again at 20:32, so that confirms data up to about eight minutes before
+the silence began, not during it. It makes cause (a) less likely; (b) and (c) stand.
 
 ## 2026-11-28 — Finding on versionCode 6: rider invisible to the Captain until first fix (D104)
 
