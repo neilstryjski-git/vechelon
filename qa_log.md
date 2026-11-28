@@ -2,6 +2,19 @@
 
 Validation records against Pillar III and the sprint briefs. Newest first.
 
+## 2026-11-28 — Finding on versionCode 6: rider invisible to the Captain until first fix (D104)
+
+Senior PM, setting up a walk test (staging ride 34bd1919, "Ad Hoc Ride — Lollipop"; Captain's
+phone on cellular, rider's phone indoors on wifi). The Captain could not see the rider; the
+rider could see the Captain. From both phones' log lines (UTC): rider joined 18:46:26; Captain
+logged `joined_recv` and had the rider in its roster at 18:46:27, with no stored position to
+read; a Beacon raised on the rider's phone stored a position at 18:46:41; the rider's
+`engine_first_fix` came at 18:48:18 (1 min 52 s after joining) and the Captain drew the marker
+in the same second. Opened as **D104** (Stride id 9696, Backlog): send a position at join.
+Not confirmed: whether the Captain's phone showed the Beacon while the marker was missing (the
+Senior PM reported a beacon was visible; the Captain's phone logged nothing about it).
+Not in versionCode 6.
+
 ## 2026-11-24 — D103 device check on versionCode 6 (Senior PM; Play internal testing)
 
 Build `a64c21c0`, version line `embedded c3b73e0 · production`, staging ride 59b7fdf1 ("Ad Hoc
