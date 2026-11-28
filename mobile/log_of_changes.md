@@ -2285,3 +2285,5 @@ Notes:
   carry it into the Sprint 2 handoff, not fix it before the cutover. The recommendation put to
   him described only the "never opened the ride" half; the "suspended" half was restated to him
   afterwards so the decision can be revisited.
+  Senior PM, same day, with the full limit in front of him: no change, carry it. Recommended
+  to be fixed before production.
