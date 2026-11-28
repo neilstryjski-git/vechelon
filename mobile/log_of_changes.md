@@ -2267,3 +2267,10 @@ Notes:
 - Row 4.6 NOT changed: the staging retention job clears beacon coordinates after 30 days and
   keeps the record, which is what the Data Safety table already says. Pillar II v1.2.0 §2 says
   the whole record is deleted; that difference goes to the sprint handoff as a Pillar question.
+- 2026-11-28: Senior PM sent the Phase 3 submission for Google's review: versionCode 6 promoted
+  from internal to open testing, with the listing and declaration changes. A leftover draft
+  release on the open testing track (from 2026-11-24) had to be cleared first.
+- Same day, cutover rehearsal on staging: the three cutover files (D50 full file 20261122010000,
+  hydration trigger drop 20261118030000 with the cutover flag set in the same transaction,
+  legacy channel drop 20261123020000) each ran clean inside a forced-rollback transaction.
+  Nothing applied: ledger still 87 rows, the trigger and both legacy channel policies still present.
