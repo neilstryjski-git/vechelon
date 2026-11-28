@@ -19,8 +19,12 @@ UTC. Read from both phones' log lines; times on the phone's own clock where it m
 Cause of the 48-minute silence: NOT established. The logs fit (a) the phone having no working
 data connection until it met the home wifi, and (b) requests hung on a dead connection after
 the subway with no timeout (the D76 fetch-timeout work was deferred), released by the network
-change. The logs cannot tell these apart. Not opened as a defect yet: waiting on what the
-Senior PM saw (signal, location at 19:43 UTC).
+change. A third candidate, found afterwards: (c) Android suppressing the app's background
+network. The phone reported `ignoring_battery_opt: false`, and D76 (closed 2026-07-18) was this
+same symptom, resolved then by setting the phones to Unrestricted; waking the screen a few
+seconds before the unlock would also explain the release. The logs cannot tell the three apart.
+Senior PM could not verify whether the phone had data and said to assume it did. Opened as
+**D105** (Stride id 9697, Backlog).
 
 ## 2026-11-28 — Finding on versionCode 6: rider invisible to the Captain until first fix (D104)
 
