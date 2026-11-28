@@ -22,7 +22,8 @@ import {
   resetSelfHealthSignals,
 } from '../lib/selfHealthSignals';
 import { setActiveRide } from '../lib/activeRide';
-import { persistLastKnown, LAST_KNOWN_WRITE_INTERVAL_MS } from '../lib/lastKnown';
+import { persistLastKnown, persistJoinPosition, LAST_KNOWN_WRITE_INTERVAL_MS } from '../lib/lastKnown';
+import { pickJoinFix, joinPingTs, JOIN_FIX_MAX_AGE_MS, JOIN_FIX_TIMEOUT_MS, type JoinFixCandidate } from '../lib/joinPosition';
 import { recordCounter, fullCaptureEvent, loadOperatorConfig } from '../lib/telemetry';
 import type { RideChannelStatus } from './useRideChannel';
 import { haversineDistanceM, LatLng } from '../lib/geo';
@@ -685,7 +686,58 @@ export function useFleetPositions(
     // W284: operator config (full-capture flag + slate 4 clocks) loaded once per ride open and
     // cached; offline keeps the previous cache. Counters never depend on it.
     void loadOperatorConfig();
+    // D104: a stand-in position at join. Until the engine's first fix (slow indoors: 1 min 52 s on
+    // the 2026-11-28 walk-test set-up) this rider is in everyone's roster and on nobody's map. The
+    // phone usually already has a recent position, so use it ONCE: store it as my last-known (for
+    // phones that are locked and will read it on unlock) and send it as one 'stopped' position
+    // (for phones that are awake). Same recipients as any position of mine; it runs inside this
+    // effect, so only after the same consent that starts the engine. Skipped the moment the
+    // engine has produced a fix, and replaced by that fix as soon as it comes.
+    let engineHasFix = false;
+    let joinFixCancelled = false;
+    void (async () => {
+      const toCandidate = (pos: Location.LocationObject | null): JoinFixCandidate | null =>
+        pos
+          ? {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              timestampMs: pos.timestamp,
+              accuracyM: typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : null,
+            }
+          : null;
+      let source: 'last_known' | 'quick_fix' | 'none' = 'none';
+      let fixFound: JoinFixCandidate | null = null;
+      try {
+        const lk = await bounded(() => Location.getLastKnownPositionAsync({ maxAge: JOIN_FIX_MAX_AGE_MS }), 3000);
+        fixFound = pickJoinFix([lk.kind === 'done' ? toCandidate(lk.value) : null], Date.now());
+        if (fixFound) source = 'last_known';
+        if (!fixFound && !engineHasFix && !joinFixCancelled) {
+          const cur = await bounded(
+            () => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+            JOIN_FIX_TIMEOUT_MS,
+          );
+          fixFound = pickJoinFix([cur.kind === 'done' ? toCandidate(cur.value) : null], Date.now());
+          if (fixFound) source = 'quick_fix';
+        }
+      } catch {
+        fixFound = null; // never throw into the engine start
+      }
+      const used = !!fixFound && !engineHasFix && !joinFixCancelled;
+      // Outcome only, never coordinates (Pillar II §2).
+      void logMeasurement({
+        rideId,
+        kind: 'app_state_change',
+        payload: { event: 'join_position', source, used, engine_first: engineHasFix },
+      });
+      if (!used || !fixFound) return;
+      const ts = joinPingTs(fixFound, Date.now());
+      // Stored first, so a phone that re-reads stored positions on the live ping finds it.
+      await persistJoinPosition(rideId, fixFound.lat, fixFound.lng, ts);
+      if (engineHasFix || joinFixCancelled) return;
+      sendPositionLatest(rideId, { riderId: myRiderId, state: 'stopped', lat: fixFound.lat, lng: fixFound.lng, ts });
+    })();
     void startBgGeo((fix) => {
+      engineHasFix = true; // D104: the stand-in is never sent after a real fix
       noteFix(fix.ts, fix.isMoving); // W285 (covers the heartbeat re-engage synthetic fix too)
       const coords = { lat: fix.lat, lng: fix.lng };
       setMyCoords(coords);
@@ -805,6 +857,7 @@ export function useFleetPositions(
     // unified resume-nudge in onResume above, which re-asserts the engine on every unlock
     // regardless of cause (Saver, OEM-suspend, warm-up strand).
     return () => {
+      joinFixCancelled = true; // D104: a stand-in still being looked up must not be sent after leave
       cancelled = true; // W290: a late seed result must not land on the next session's state
       // W290 (review r1): persist the throttled tail — Leave Ride must not lose up to 60 s of the
       // leader's route, and a remount's seed waits for this write (serialised per ride above).

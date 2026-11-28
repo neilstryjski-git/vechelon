@@ -2236,3 +2236,37 @@ Not done, and why:
 
 Tests: `tests/sendBound.test.mjs` (14 cases). Unit suite 294 pass; tsc clean apart from the
 long-standing deepLinkAuth errors.
+
+## 2026-11-28 — D104: a stand-in position at join
+
+Found the same day (versionCode 6, ride 34bd1919): a rider who joined indoors was in the Captain's
+roster and not on the map for 1 min 52 s, until the engine's first fix.
+
+LLD decisions:
+- `lib/joinPosition.ts` (new, pure, node-tested): which quick position may stand in. Not older
+  than 2 minutes (the Stopped threshold's default), not worse than 150 m reported accuracy, never
+  the 0,0 placeholder, never a future-stamped fix. Otherwise nothing is sent and the engine's
+  first fix is awaited as before.
+- Source: the OS last-known position (asked for with the same age limit); if none is usable, one
+  fresh Balanced-accuracy fix, bounded at 8 s. Both read through `bounded()` (D105).
+- Where: inside the engine-start effect in `useFleetPositions`, so it runs under the SAME gate as
+  all position sharing (ride, rider, background permission granted). Nothing is shared earlier.
+- What is done with it: (1) stored as my last-known by `persistJoinPosition`, a single conditional
+  UPDATE that only writes when the row has no position or an older one, so it can never move a
+  newer engine write back in time; (2) sent once as a `stopped` position through the D105
+  latest-wins lane, with the fix's own timestamp. Same channels as any position of mine
+  (`sendTopicsFor`), so who can receive it is unchanged.
+- Skipped as soon as the engine has a fix, and on leave. Outcome logged as `join_position`
+  (source, used, engine_first), never coordinates.
+
+Departures from the ticket text:
+- The ticket said to send the position BEFORE the join announcement. The join announcement is
+  sent when the join row is written, which is before the consent flow completes, so a position
+  cannot precede it. Awake phones get the stand-in as a live position instead; locked phones read
+  the stored one on unlock.
+- A live position is aged by receivers from when it ARRIVES. That is why the stand-in is capped
+  at 2 minutes old and sent as `stopped`, not `active`.
+
+Tests: `tests/joinPosition.test.mjs` (7 cases). Unit suite 301 pass; tsc clean apart from the
+long-standing deepLinkAuth errors. Stacked on the D105 branch (it uses `bounded` and the
+latest-wins lane).
