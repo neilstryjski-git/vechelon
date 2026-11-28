@@ -30,6 +30,14 @@ and saw the Vechelon map draw the route. The log shows Vechelon in the foregroun
 19:32 to 19:35 UTC and again at 20:32, so that confirms data up to about eight minutes before
 the silence began, not during it. It makes cause (a) less likely; (b) and (c) stand.
 
+Route line, Senior PM's observation: very jagged after the burst, later smooth and accurate,
+and dashed. Logs: both phones built their line from the burst in arrival order (follower 73 to
+146 points in 4 s; Captain's own phone 69 to 139). Each later adopted the stored route (147
+points): the Captain's phone at 20:39:06, the follower at 20:49:41 after an app restart (its
+battery setting had just been changed to Unrestricted). Same point count, different order, so
+the burst very likely arrived out of order; arrival order is not logged, so not proved. Added
+to D105. First device sighting of the dashed line on Android.
+
 ## 2026-11-28 — Finding on versionCode 6: rider invisible to the Captain until first fix (D104)
 
 Senior PM, setting up a walk test (staging ride 34bd1919, "Ad Hoc Ride — Lollipop"; Captain's
