@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 
 import { createFirstFixTracker, withTimeout, type EngineFirstFixInfo } from './engineFirstFix';
 import { haversineDistanceM } from './geo';
+import { sweepBounded } from './sendBound';
 import { loadTrackingPingFlag, playTrackingPing } from './trackingPing';
 import { readPersistedActiveRide, clearPersistedActiveRide } from './activeRide';
 import { supabase } from './supabase';
@@ -297,6 +298,9 @@ export async function startBgGeo(
     // the heartbeat won't fire either; that class is covered by the captain-side silence
     // detection (D88 layer 2), NOT here.
     BG.onHeartbeat(() => {
+      // D105: a heartbeat is a clock tick the OS still delivers while pocketed and standing still
+      // (no fixes arrive then). End any stalled send or write that has outlived its deadline.
+      sweepBounded();
       void (async () => {
         // W286: engine STATE first — `engineMoving` can be stale-true after a death, so it must
         // not short-circuit this check. A disabled engine during a persisted ride is re-asserted

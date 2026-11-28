@@ -2237,6 +2237,25 @@ Not done, and why:
 Tests: `tests/sendBound.test.mjs` (14 cases). Unit suite 294 pass; tsc clean apart from the
 long-standing deepLinkAuth errors.
 
+### D105 review r1 (stride:task-reviewer: changes requested; 0 critical, 4 important, 6 minor)
+
+- IMPORTANT 1 to 3, one root cause, FIXED: the 10 s deadline was a JavaScript timer, and React
+  Native stops firing JS timers while the Android activity is paused (JavaTimerManager,
+  onHostPause), which is the pocketed case. `bounded()` now also registers each running step, and
+  `sweepBounded()` ends any that has outlived its deadline. It is called on every position offer
+  (so on every fix) and on every engine heartbeat, both of which reach JavaScript in the
+  background. So while pocketed the effective limit is the deadline plus the wait for the next
+  fix or heartbeat (about 35 to 70 s), not 10 s. Three new tests run with timers frozen.
+  The reviewer read this in the React Native source; it is NOT confirmed on a device. The repeat
+  walk settles it: `broadcast_send` rows with outcome `timeout` stamped during a silence.
+- IMPORTANT 4: the Unrestricted-versus-Optimised comparison is a field step, still owed.
+- Minor, fixed: two wrong comments; only idle position lanes are discarded; the route line no
+  longer has the 2-minute window (never a point older than its tip; the marker keeps the window).
+- Minor, accepted and recorded: (8) join, depart and sleeping broadcasts are now given up at the
+  deadline with no retry, where a held one used to land late. The departure also has its durable
+  mark and a join is recovered by the receivers' roster refresh on resume. (9) `broadcast_send` is
+  one more measurement-sink row per send, beside `gps_ping`; no coordinates, no product table.
+  (10) a failed route write is retried on the next fix, not sooner; no worse than before.
 ## 2026-11-28 — D104: a stand-in position at join
 
 Found the same day (versionCode 6, ride 34bd1919): a rider who joined indoors was in the Captain's

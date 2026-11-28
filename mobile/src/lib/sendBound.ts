@@ -31,9 +31,31 @@ export interface BoundedDeps {
   clearTimer?: (id: unknown) => void;
 }
 
+// Every bounded() step still running, so its deadline can be enforced WITHOUT a JavaScript timer.
+// Review r1: React Native stops firing JS timers while the Android activity is paused, unless a
+// headless task is running. A pocketed phone is exactly that case, so setTimeout alone would not
+// end a stalled request until the phone was unlocked. Location fixes and engine heartbeats DO
+// reach JavaScript in the background, so the callers sweep on each of them (sweepBounded).
+const running = new Set<{ startedMs: number; timeoutMs: number; expire: () => void }>();
+
+// Ends every bounded() step that has outlived its deadline, by the caller's clock. Called on each
+// location fix, each engine heartbeat and each position offer. Cheap: the set holds only requests
+// in flight. Returns how many were ended (evidence for tests and logs).
+export function sweepBounded(nowMs: number = Date.now()): number {
+  let ended = 0;
+  for (const entry of [...running]) {
+    if (nowMs - entry.startedMs >= entry.timeoutMs) {
+      entry.expire();
+      ended += 1;
+    }
+  }
+  return ended;
+}
+
 // Runs `run` with an AbortSignal that fires at the deadline. Resolves (never rejects) with what
 // happened. The deadline wins even if `run` ignores the signal: the caller is released, and the
-// abandoned promise's late result is swallowed.
+// abandoned promise's late result is swallowed. The deadline comes from a timer when timers run
+// (foreground) and from sweepBounded() when they do not (pocketed).
 export async function bounded<T>(
   run: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number = SEND_TIMEOUT_MS,
@@ -46,13 +68,18 @@ export async function bounded<T>(
   const controller = new AbortController();
   let timer: unknown;
   let timedOut = false;
+  let expire: () => void = () => undefined;
   const deadline = new Promise<'deadline'>((resolve) => {
-    timer = setTimer(() => {
+    expire = () => {
+      if (timedOut) return;
       timedOut = true;
       controller.abort();
       resolve('deadline');
-    }, timeoutMs);
+    };
+    timer = setTimer(expire, timeoutMs);
   });
+  const entry = { startedMs, timeoutMs, expire };
+  running.add(entry);
   try {
     const work = run(controller.signal);
     // The abandoned promise must not surface as an unhandled rejection after the deadline.
@@ -65,6 +92,7 @@ export async function bounded<T>(
     if (timedOut) return { kind: 'timeout', elapsedMs: now() - startedMs };
     return { kind: 'exception', error, elapsedMs: now() - startedMs };
   } finally {
+    running.delete(entry);
     clearTimer(timer);
   }
 }
@@ -73,13 +101,13 @@ export interface LatestWins<T> {
   // Hand over an item. Sent at once if nothing is in flight; otherwise it replaces whatever was
   // waiting. Never throws.
   offer: (item: T) => void;
-  // How many waiting items have been replaced by a newer one since the last send started.
-  // Passed to `send` so the outcome log can say how much was skipped. Evidence only.
+  // True while a send is running. Used to avoid discarding a lane that is mid-send.
   inFlight: () => boolean;
 }
 
-// `send` must settle (resolve or reject) in bounded time — pair it with bounded(). `dropped` is
-// the number of older items that were replaced while the previous send was running.
+// `send` must settle (resolve or reject) in bounded time — pair it with bounded(). `dropped`,
+// passed to `send`, is how many older waiting items were replaced by a newer one while the
+// previous send was running: evidence for the outcome log, nothing more.
 export function makeLatestWins<T>(send: (item: T, dropped: number) => Promise<unknown>): LatestWins<T> {
   let busy = false;
   let waiting: { item: T } | null = null;

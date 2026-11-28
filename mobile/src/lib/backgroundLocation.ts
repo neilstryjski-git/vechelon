@@ -4,7 +4,7 @@ import { supabase } from './supabase';
 import { logMeasurement } from './measure';
 import { isCurrentIdentity } from './identity';
 import { sendTopicsFor } from './channelLayout';
-import { bounded, makeLatestWins, summariseTopicOutcomes, type LatestWins } from './sendBound';
+import { bounded, makeLatestWins, summariseTopicOutcomes, sweepBounded, type LatestWins } from './sendBound';
 
 // Mirror of useFleetPositions.POSITION_EVENT / DEPARTED_EVENT — inlined to avoid a circular
 // import. Keep these in sync with the exports in useFleetPositions.ts.
@@ -125,7 +125,9 @@ export async function restBroadcast(
 
 // D105 — the POSITION send, latest-wins. At most one position send is in flight per ride; a fix
 // that arrives while it runs replaces any fix already waiting. So: a stalled network holds at
-// most one request (for at most SEND_TIMEOUT_MS), delivery resumes with the NEWEST position and
+// most one position request (the session read and the request are each bounded, so up to two
+// deadlines; while pocketed a deadline is enforced on the next fix or heartbeat, see
+// sweepBounded), delivery resumes with the NEWEST position and
 // not a replay of every one taken during the silence, and positions cannot overtake each other.
 // The leader's route is unaffected: it is stored from the leader's own fixes, not from these.
 // `dropped` on the next broadcast_send row says how many fixes were skipped while waiting.
@@ -137,9 +139,16 @@ export function sendPositionLatest(rideId: string, payload: Record<string, unkno
       restBroadcast(rideId, item, POSITION_EVENT, dropped),
     );
     // One ride at a time in practice; keep the map from growing across rides in a long session.
-    if (positionSenders.size >= 4) positionSenders.clear();
+    // Only IDLE lanes are discarded (review r1): dropping one mid-send and then returning to that
+    // ride would run two lanes side by side, and their sends could overtake each other.
+    if (positionSenders.size >= 4) {
+      for (const [id, lane] of positionSenders) if (!lane.inFlight()) positionSenders.delete(id);
+    }
     positionSenders.set(rideId, sender);
   }
+  // Every fix is a clock tick the OS still delivers while pocketed: end anything overdue first,
+  // so a stalled send frees the lane for this fix instead of holding it until unlock.
+  sweepBounded();
   sender.offer(payload);
 }
 
