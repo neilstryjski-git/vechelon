@@ -2256,3 +2256,14 @@ Notes:
   stationary late joiner appears after unlock without reopening the map) and a short
   regression of roster and beacon.
 - W245 closed as not needed on the Senior PM's ruling (ride start proven on versionCode 5).
+
+## 2026-11-28 — W317 Phase 3: Play wording for the widened build
+
+- D103 approved and Done in Stride (Senior PM, 2026-11-28). versionCode 6 is the open-test candidate.
+- Senior PM saved in Play Console (not yet sent for review at the time of writing): store listing
+  rows 4.2 and 4.3, and the background-location declaration row 4.4 (copy list section 4).
+  `docs/play/store_listing.md` and `docs/play/background_location_declaration.md` updated to match.
+- Declaration video kept as is (Senior PM's decision); the mismatch is noted in the declaration file.
+- Row 4.6 NOT changed: the staging retention job clears beacon coordinates after 30 days and
+  keeps the record, which is what the Data Safety table already says. Pillar II v1.2.0 §2 says
+  the whole record is deleted; that difference goes to the sprint handoff as a Pillar question.

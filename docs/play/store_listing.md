@@ -51,12 +51,13 @@ Rules this copy follows:
 >   riders see their Captain and support crew
 > - Club organisers can start a ride on the spot, and any Captain can end it when
 >   everyone's home
-> - A Beacon lets a rider signal they need help, so the Captain and support crew know
->   to look for them
+> - A Beacon lets a rider signal they need help. Everyone on the ride, and the club's
+>   organisers, can see where they are until it's cancelled
 >
 > **Your location, plainly**
 > - Vechelon uses your location only while you're in an active ride. It's shared live
->   with your ride's Captain and support crew.
+>   with your ride's Captain and support crew, and with everyone on the ride and your
+>   club's organisers if you raise a Beacon.
 > - To keep you on the map when your phone is in a pocket or jersey, Vechelon asks for
 >   background location. It always explains why first, and you can say no. Android shows
 >   a notification the whole time tracking is on.

@@ -14,6 +14,8 @@ device is quoted exactly.
 > Live group-ride map. While a club ride is active, Vechelon shares each rider's position
 > with the ride's Captain and support crew so they can keep the group together, see who
 > has dropped off the back, and find a rider who needs help.
+> If a rider raises a Beacon, their position is also shown to the other riders on that
+> ride, and to the club's organisers, until it is cancelled.
 
 **Why does it need location in the background?**
 
@@ -39,6 +41,12 @@ device is quoted exactly.
 > fallen behind or needs help) fails during the ride.
 
 **Video link:** https://youtu.be/56HKtCnGRxg (Unlisted; uploaded 2026-11-10)
+
+> **2026-11-28 (W317):** the feature answer above gained its last sentence for the widened
+> build (versionCode 6). The video was NOT re-recorded, by the Senior PM's decision. It was
+> shot on the earlier build, so it shows the old second paragraph of the disclosure screen
+> and the old second line of the tracking notification; the prominent disclosure sentence
+> is unchanged. If Google rejects on the video, re-record on versionCode 6 and resubmit.
 
 ---
 
