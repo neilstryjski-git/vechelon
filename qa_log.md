@@ -2,6 +2,26 @@
 
 Validation records against Pillar III and the sprint briefs. Newest first.
 
+## 2026-11-28 — Walk test on versionCode 6 (Senior PM; a walk with a subway leg, NOT a ride test)
+
+Staging ride 34bd1919 ("Ad Hoc Ride — Lollipop"), before the cutover. Captain's phone in a
+pocket on cellular, locked; rider's phone at home on wifi, unlocked, map open. 18:52 to 20:32
+UTC. Read from both phones' log lines; times on the phone's own clock where it matters.
+
+| Observation | Result |
+|---|---|
+| Location engine in the pocket | Ran the whole 100 minutes: 166 fixes, longest gaps 233 s (leaving the house), then 76 to 149 s around the subway leg (19:25 to 19:38) and twice later |
+| Delivery, 18:55 to 19:43 | Positions reached the house phone as taken; after each short underground gap delivery resumed by itself |
+| **Delivery, 19:43:30 to 20:31:57 (48 min)** | **Nothing reached the server or the house phone.** The engine took 81 fixes in that time. No position write, route write or log line completed. All of it arrived in a burst at 20:31:56 to 20:32:03 (83 positions to the house phone in 6 s), four to five seconds BEFORE the phone was unlocked |
+| Stored leader route | Complete after the burst: 147 points, one segment |
+| House phone | Stayed up and connected throughout; the Captain's marker had no update for 48 minutes |
+
+Cause of the 48-minute silence: NOT established. The logs fit (a) the phone having no working
+data connection until it met the home wifi, and (b) requests hung on a dead connection after
+the subway with no timeout (the D76 fetch-timeout work was deferred), released by the network
+change. The logs cannot tell these apart. Not opened as a defect yet: waiting on what the
+Senior PM saw (signal, location at 19:43 UTC).
+
 ## 2026-11-28 — Finding on versionCode 6: rider invisible to the Captain until first fix (D104)
 
 Senior PM, setting up a walk test (staging ride 34bd1919, "Ad Hoc Ride — Lollipop"; Captain's
