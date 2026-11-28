@@ -266,7 +266,10 @@ export function useBreadcrumb(
       // D105: the line is drawn in the order points ARRIVE, so a position older than the last one
       // drawn (a burst released after a silence, out of order) must not extend it: that is what
       // made the route zig-zag on the 2026-11-28 walk test. The stored route stays the authority.
-      if (isOutOfOrderPing(lastLeaderTipRef.current, p.ts, now)) return;
+      // No time window here (review r1): the line must NEVER take a point older than its tip. The
+      // marker keeps a window so a second device or a corrected clock is not shut out; the line
+      // has the stored route to fall back on.
+      if (isOutOfOrderPing(lastLeaderTipRef.current, p.ts, now, Number.POSITIVE_INFINITY)) return;
       lastLeaderTipRef.current = { ts, receivedAtMs: now };
       let next = trailRef.current;
       if (mark) {

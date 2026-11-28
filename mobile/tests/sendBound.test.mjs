@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bounded,
+  sweepBounded,
   makeLatestWins,
   isOutOfOrderPing,
   summariseTopicOutcomes,
@@ -51,6 +52,59 @@ test('bounded: a late rejection after the deadline does not surface', async () =
   assert.equal(r.kind, 'timeout');
   rejectLate(new Error('late'));
   await tick(); // would crash the test run as an unhandled rejection if not swallowed
+});
+
+// Review r1: React Native does not fire JS timers while the Android activity is paused, so the
+// deadline must also be enforceable from a clock tick the OS still delivers (a fix, a heartbeat).
+const frozenTimers = { setTimer: () => 0, clearTimer: () => {} }; // a timer that never fires
+
+test('sweep: with timers frozen, a stalled step is ended by the next sweep past its deadline', async () => {
+  let t = 5_000_000;
+  let seen;
+  const p = bounded(
+    (signal) => {
+      seen = signal;
+      return new Promise(() => {});
+    },
+    10_000,
+    { now: () => t, ...frozenTimers },
+  );
+  await tick();
+  assert.equal(sweepBounded(t + 9_999), 0, 'not yet due');
+  assert.equal(seen.aborted, false);
+  t += 35_000; // the next fix arrives 35 s later
+  assert.equal(sweepBounded(t), 1);
+  const r = await p;
+  assert.equal(r.kind, 'timeout');
+  assert.equal(r.elapsedMs, 35_000, 'elapsed says how long it really stalled');
+  assert.equal(seen.aborted, true);
+  assert.equal(sweepBounded(t + 60_000), 0, 'a finished step is no longer tracked');
+});
+
+test('sweep: a step that finished in time is not ended later', async () => {
+  const r = await bounded(async () => 'v', 10_000, { now: () => 1, ...frozenTimers });
+  assert.equal(r.kind, 'done');
+  assert.equal(sweepBounded(10_000_000), 0);
+});
+
+test('sweep: frees a latest-wins lane that a stalled send was holding', async () => {
+  let t = 1_000;
+  const sent = [];
+  const sender = makeLatestWins((item, dropped) => {
+    sent.push({ item, dropped });
+    return bounded(() => new Promise(() => {}), 10_000, { now: () => t, ...frozenTimers });
+  });
+  sender.offer('a');
+  await tick();
+  t += 35_000;
+  sender.offer('b'); // waits: 'a' is still in flight
+  sender.offer('c');
+  assert.equal(sent.length, 1);
+  sweepBounded(t); // what sendPositionLatest does before every offer
+  await tick();
+  await tick();
+  assert.deepEqual(sent[1], { item: 'c', dropped: 1 }, 'the newest goes as soon as the stalled one is ended');
+  sweepBounded(t + 60_000); // tidy up the still-pending send for the next tests
 });
 
 function lane() {
