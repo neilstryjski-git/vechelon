@@ -7,7 +7,8 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { logMeasurement } from '../lib/measure';
 import { makeTrailingDebounce } from '../lib/trailingDebounce';
-import { sendSleepingPing, restBroadcast } from '../lib/backgroundLocation';
+import { sendSleepingPing, sendPositionLatest } from '../lib/backgroundLocation';
+import { bounded, isOutOfOrderPing } from '../lib/sendBound';
 import { startBgGeo, stopBgGeo, nudgeBgGeo, isEngineSessionActive } from '../lib/bgGeo';
 // W285: the self-health clocks read these engine signals from a module-level store, so the engine
 // effect below feeds it from its callbacks WITHOUT any dep change (D91).
@@ -469,7 +470,12 @@ export function useFleetPositions(
       // W293: the ONE place a wire state string enters the app — legacy 'dormant' → 'sleeping'.
       const p: PositionPayload = { ...raw, state: normaliseReportedState(raw.state) };
       const receivedAtMs = Date.now();
-      setPings((prev) => ({ ...prev, [p.riderId]: { ...p, receivedAtMs } }));
+      // D105: a position OLDER than the one already held for this rider is not applied (a burst
+      // released after a silence arrives out of order, and a sender on an older build still
+      // replays). It still counted as channel activity above, and it is still measured below.
+      setPings((prev) =>
+        isOutOfOrderPing(prev[p.riderId], p.ts, receivedAtMs) ? prev : { ...prev, [p.riderId]: { ...p, receivedAtMs } },
+      );
 
       // W180 PoC validation — broadcast fan-out latency. The payload's `ts` is the
       // sender's send time (device clock); receivedAtMs is ours. The delta is the
@@ -636,12 +642,23 @@ export function useFleetPositions(
       // result (no longer fire-and-forget) so a silent failure can never hide again and the
       // validation walk can confirm the write landed.
       const run: Promise<void> = Promise.resolve(inFlightBreadcrumbWrites.get(rideId))
+        // D105: bounded. These writes are chained one behind the other, so a single request the
+        // network never answered used to hold back every later route write for the ride.
         .then(() =>
-          supabase
-            .from('rail3_breadcrumb')
-            .upsert({ ride_id: rideId, path, updated_at: new Date().toISOString() }, { onConflict: 'ride_id' }),
+          bounded((signal) =>
+            Promise.resolve(
+              supabase
+                .from('rail3_breadcrumb')
+                .upsert({ ride_id: rideId, path, updated_at: new Date().toISOString() }, { onConflict: 'ride_id' })
+                .abortSignal(signal),
+            ),
+          ),
         )
-        .then(({ error }) => {
+        .then((r) => {
+          const error =
+            r.kind === 'done' ? r.value.error : { message: r.kind === 'timeout' ? 'timeout' : 'exception' };
+          // A route write that did not land must be retried by the next throttle tick.
+          if (error) dirty = true;
           void logMeasurement({
             rideId,
             kind: 'breadcrumb_upsert',
@@ -678,7 +695,9 @@ export function useFleetPositions(
 
       // Single-point broadcast — live position for the fleet marker and the live breadcrumb
       // tip. No trail in the payload; the route lives in the table.
-      void restBroadcast(rideId, { riderId: myRiderId, state, lat: coords.lat, lng: coords.lng, ts: fix.ts });
+      // D105: latest-wins. A fix taken while a send is still waiting replaces the one queued
+      // behind it, so a stalled network never becomes a replay burst.
+      sendPositionLatest(rideId, { riderId: myRiderId, state, lat: coords.lat, lng: coords.lng, ts: fix.ts });
       void logMeasurement({ rideId, kind: 'gps_ping', payload: { src: 'tsbg', state } });
 
       // W266: refresh MY last-known on a throttle so the fleet has a FRESH fallback the instant
@@ -731,7 +750,7 @@ export function useFleetPositions(
       const coords = motionFix ? { lat: motionFix.lat, lng: motionFix.lng } : myCoordsRef.current;
       if (!coords) return;
       const ts = motionFix?.ts ?? Date.now();
-      void restBroadcast(rideId, { riderId: myRiderId, state: 'stopped', lat: coords.lat, lng: coords.lng, ts });
+      sendPositionLatest(rideId, { riderId: myRiderId, state: 'stopped', lat: coords.lat, lng: coords.lng, ts }); // D105: same ordered lane as every position
       // Persist last-known via the shared helper (scopes to my row; see persistLastKnown). Reset
       // the throttle so onLocation's periodic write doesn't immediately re-fire after this one.
       lastLastKnownMs = Date.now();

@@ -4,6 +4,7 @@ import { supabase } from './supabase';
 import { logMeasurement } from './measure';
 import { isCurrentIdentity } from './identity';
 import { sendTopicsFor } from './channelLayout';
+import { bounded, makeLatestWins, summariseTopicOutcomes, type LatestWins } from './sendBound';
 
 // Mirror of useFleetPositions.POSITION_EVENT / DEPARTED_EVENT — inlined to avoid a circular
 // import. Keep these in sync with the exports in useFleetPositions.ts.
@@ -15,8 +16,14 @@ const DEPARTED_EVENT = 'depart';
 // JS engine is frozen the instant the screen locks, so a websocket flush races the
 // freeze and usually loses. A fresh user token authorizes the send RLS
 // (rail3_broadcast_tenant_send → tenant member); getSession refreshes an expired one —
-// load-bearing because a ride can outlive the 1-hour access token. Returns true if the
-// POST went out, false if there was no token or it threw.
+// load-bearing because a ride can outlive the 1-hour access token. Returns true if at least one
+// topic answered 2xx; false on no token, identity refusal, timeout or throw.
+//
+// D105: EVERY step is bounded (SEND_TIMEOUT_MS) and EVERY call leaves one `broadcast_send` row
+// with its outcome and elapsed time — never coordinates. Before this, a request the OS was
+// holding back simply waited (48 minutes on the 2026-11-28 walk test), logged nothing, and
+// every new fix stacked another one behind it. The session read is bounded too: an expired
+// token makes getSession() do a network refresh, which could wait just as long.
 //
 // USED BY: the Transistorsoft engine (bgGeo, via useFleetPositions) for every position
 // ping, and by sendSleepingPing below. (The old expo-location FGS TaskManager path that
@@ -25,6 +32,8 @@ export async function restBroadcast(
   rideId: string,
   payload: Record<string, unknown>,
   event: string = POSITION_EVENT,
+  // D105: evidence only — how many newer-superseded positions were skipped before this one.
+  dropped = 0,
 ): Promise<boolean> {
   // The try wraps getSession() TOO, not just the fetch. It used to cover only the fetch, so the
   // contract above ("false if there was no token or it threw") was a lie: getSession() can REJECT
@@ -34,10 +43,27 @@ export async function restBroadcast(
   // fire-and-forget (`void restBroadcast(...)`) — an unhandled rejection, and a rider silently
   // stranded off the fleet map with nothing logged. Now every failure mode returns false: one
   // dropped ping, the next fix is seconds away.
+  const startedMs = Date.now();
+  const logSend = (outcome: string, extra: Record<string, unknown> = {}): void => {
+    void logMeasurement({
+      rideId,
+      kind: 'broadcast_send',
+      value: Date.now() - startedMs,
+      payload: { outcome, event, ...extra },
+    });
+  };
   try {
-    const { data: s } = await supabase.auth.getSession();
+    const session = await bounded(() => supabase.auth.getSession());
+    if (session.kind !== 'done') {
+      logSend(session.kind, { stage: 'session' });
+      return false;
+    }
+    const s = session.value.data;
     const token = s.session?.access_token;
-    if (!token) return false;
+    if (!token) {
+      logSend('no_token');
+      return false;
+    }
     // D77 — the identity invariant, enforced at the ONE point where the CLAIMED rider and the
     // token that will actually sign the request meet. These could disagree: the payload carried a
     // snapshot taken at map-mount while this token comes from the live session, so after an
@@ -47,7 +73,10 @@ export async function restBroadcast(
     // already hold — no second read on the hot ping path.
     const claimed = typeof payload.riderId === 'string' ? payload.riderId : null;
     const ok = await isCurrentIdentity(claimed, rideId, 'broadcast', s.session?.user?.id ?? null);
-    if (!ok) return false;
+    if (!ok) {
+      logSend('refused_identity');
+      return false;
+    }
     // W193: the topic depends on the event, the sender's role and whether their beacon is
     // active (lib/channelLayout.ts). One request per topic: the server authorises each topic
     // by its own rule, and a refusal on one (sos, in the moment before the beacon flag lands
@@ -55,31 +84,63 @@ export async function restBroadcast(
     // The result is true if at least one topic's request got through. NOTE: a send the
     // topic's policy refuses is still answered 202 and simply not delivered, so the status
     // cannot tell a refusal from a delivery; only transport and server errors show here.
-    const results = await Promise.all(
+    let firstHttp: number | null = null;
+    const outcomes = await Promise.all(
       sendTopicsFor(rideId, event).map(async (topic) => {
-        try {
-          const res = await fetch(`${SUPABASE_URL}/realtime/v1/api/broadcast`, {
+        const r = await bounded((signal) =>
+          fetch(`${SUPABASE_URL}/realtime/v1/api/broadcast`, {
             method: 'POST',
+            signal,
             headers: {
               apikey: SUPABASE_ANON_KEY,
               Authorization: `Bearer ${token}`,
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({ messages: [{ topic, event, private: true, payload }] }),
-          });
-          if (!res.ok) console.warn(`[Rail3] broadcast ${event} answered ${res.status} on ${topic.split(':')[1]}`);
-          return res.ok;
-        } catch (e) {
-          console.warn(`[Rail3] broadcast ${event} failed on ${topic.split(':')[1]}`, e);
-          return false;
+          }),
+        );
+        if (r.kind === 'done') {
+          if (r.value.ok) return 'ok' as const;
+          if (firstHttp === null) firstHttp = r.value.status;
+          console.warn(`[Rail3] broadcast ${event} answered ${r.value.status} on ${topic.split(':')[1]}`);
+          return 'http_error' as const;
         }
+        console.warn(`[Rail3] broadcast ${event} ${r.kind} on ${topic.split(':')[1]}`);
+        return r.kind;
       }),
     );
-    return results.some(Boolean);
+    const outcome = summariseTopicOutcomes(outcomes);
+    logSend(outcome, {
+      topics: outcomes.length,
+      ...(firstHttp !== null ? { http: firstHttp } : {}),
+      ...(dropped > 0 ? { dropped } : {}),
+    });
+    return outcome === 'ok' || outcome === 'partial';
   } catch (e) {
     console.warn('[Rail3] broadcast failed', e);
+    logSend('exception');
     return false;
   }
+}
+
+// D105 — the POSITION send, latest-wins. At most one position send is in flight per ride; a fix
+// that arrives while it runs replaces any fix already waiting. So: a stalled network holds at
+// most one request (for at most SEND_TIMEOUT_MS), delivery resumes with the NEWEST position and
+// not a replay of every one taken during the silence, and positions cannot overtake each other.
+// The leader's route is unaffected: it is stored from the leader's own fixes, not from these.
+// `dropped` on the next broadcast_send row says how many fixes were skipped while waiting.
+const positionSenders = new Map<string, LatestWins<Record<string, unknown>>>();
+export function sendPositionLatest(rideId: string, payload: Record<string, unknown>): void {
+  let sender = positionSenders.get(rideId);
+  if (!sender) {
+    sender = makeLatestWins<Record<string, unknown>>((item, dropped) =>
+      restBroadcast(rideId, item, POSITION_EVENT, dropped),
+    );
+    // One ride at a time in practice; keep the map from growing across rides in a long session.
+    if (positionSenders.size >= 4) positionSenders.clear();
+    positionSenders.set(rideId, sender);
+  }
+  sender.offer(payload);
 }
 
 // One-shot "I pocketed my phone" ping for the NO-background-tracking path (rider

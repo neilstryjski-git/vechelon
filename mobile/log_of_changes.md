@@ -2192,3 +2192,47 @@ Notes:
   the caller's own participant row, readable under the old policy and under D50.
 - STILL BY CODE READING ONLY: the refresh on resume and reconnect, the join send and its
   delivery on staging. Device validation owed on the next build.
+
+## 2026-11-28 — D105: bound and record every send; latest position wins; receive in order
+
+Found on the Senior PM's walk test the same day (versionCode 6): 48 minutes of fixes taken and
+nothing delivered, then all of it released in a burst, out of order (qa_log.md).
+
+LLD decisions:
+- `lib/sendBound.ts` (new, pure, node-tested): `bounded()` puts a deadline (10 s) on one async
+  step and turns a hang into a `timeout` result; `makeLatestWins()` keeps one send in flight and
+  only the newest item waiting; `isOutOfOrderPing()` is the receive-side order check;
+  `summariseTopicOutcomes()` folds the per-topic results into one outcome.
+- `restBroadcast` (lib/backgroundLocation.ts): the session read and each topic's request are
+  bounded; every call writes one `broadcast_send` row (outcome, event, topic count, first failing
+  HTTP status, stage when the session read stalled, fixes skipped). No coordinates. This reclaims
+  the D76 change parked in a git stash since 2026-07-18 (saved to
+  `~/vechelon-backups/d76_stash_2026-07-18.patch`); it no longer applied, so it was re-derived on
+  the per-topic send that W193 introduced.
+- Position sends go through `sendPositionLatest` (one lane per ride). A fix taken while a send is
+  waiting replaces the one queued behind it. The route is not affected: it is stored from the
+  leader's own fixes.
+- Self-writes (`persistMyParticipantPatch`) and the route upsert are bounded with supabase-js
+  `abortSignal`. The route upsert chain can no longer be held by one unanswered request, and a
+  failed route write is marked dirty so the next tick retries it.
+- Receive side: a position older than the one held for that rider is not applied to the marker
+  (`useFleetPositions`) or to the route line (`useBreadcrumb`), unless the held one arrived more
+  than 2 minutes ago (a second device or a corrected clock must not be shut out).
+
+Not done, and why:
+- "Retry on a fresh connection" (ticket wording): JavaScript cannot force React Native's network
+  stack to open a new connection. What is delivered: the stalled request is cancelled at the
+  deadline and the next fix starts a new one.
+- The log sink's own inserts (`logMeasurement`) are left unbounded on purpose. On the walk test
+  they waited with everything else and arrived late with their phone-clock times, which is the
+  only reason the silence could be read at all. A timeout there would discard that evidence.
+- The battery-setting prompt is unchanged. Finding: `promptOemExclusionOnFirstJoin` shows once
+  per rider and never checks the setting afterwards, so a rider who taps Done stays Optimised
+  with no further word. Changing when it is shown, or what it says, waits for the cause to be
+  confirmed on the repeat walk and for the copy list.
+- Cause of the silence: still not proved. One new inference: every held request eventually
+  SUCCEEDED (none errored), which fits the OS holding the app's network back and does not fit
+  requests sent into a dead connection.
+
+Tests: `tests/sendBound.test.mjs` (14 cases). Unit suite 294 pass; tsc clean apart from the
+long-standing deepLinkAuth errors.
