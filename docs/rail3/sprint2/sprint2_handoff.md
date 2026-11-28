@@ -335,6 +335,8 @@ Also carried to the Brain from the sprint's own records:
 
 ---
 
+- **Leader route styling (Senior PM remark, 2026-11-28, walk test):** the dashed form of the route "is pleasing, and it's actually more like a breadcrumb". Input for the pending design pass on the route line (W212 note in `RideMapScreen.tsx`). Today dashed means the trace has stopped, so making dashes the normal style would need a different way to show a stopped trace. Not ticketed. His sighting is also the first device confirmation that dashed lines render on Android.
+
 ## 8. Risks to production promotion
 
 1. **The sprint is not field-validated.** Enforcement is proved by tests and by device checks on two phones, with simulated participants for the rest. No real ride has run on the role-scoped channels.
