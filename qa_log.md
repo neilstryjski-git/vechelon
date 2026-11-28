@@ -96,9 +96,9 @@ The two test participants were removed from the ride afterwards. Not covered by 
 second rider's view of a beacon (the reduced sheet), SAG on a real phone, and anything after
 the cutover.
 
-Still to record here: a signed-in page check of the staging portal, the device check of
-versionCode 6 (D103), the cutover applies, the full `denial:staging --strict` run, and the
-schema comparison.
+Still to record here: a signed-in page check of the staging portal, the cutover applies, the
+full `denial:staging --strict` run, and the schema comparison. (The versionCode 6 device check
+for D103 is recorded at the top of this file, 2026-11-24.)
 
 ## 2026-11-23 — W315: riders see every beacon on the ride; reduced sheet; disclosure wording
 

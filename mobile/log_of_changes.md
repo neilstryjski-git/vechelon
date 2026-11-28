@@ -2252,6 +2252,8 @@ Notes:
   stamp in the app reads `c3b73e0`; `mobile/src` is the trunk's at 90cd1d2 (PR #176 merged).
   EAS Android builds in November: 6 of 15.
 - versionCode 5 stays on the Play internal track as a check build and is not promoted.
+- UPDATE 2026-11-24 (later the same day): installed from Play internal testing and device-checked;
+  see qa_log.md, "D103 device check on versionCode 6". The line below is the state at build time.
 - BUILT, NOT VALIDATED: not installed on any device yet. Owed: the D103 device check (a
   stationary late joiner appears after unlock without reopening the map) and a short
   regression of roster and beacon.
