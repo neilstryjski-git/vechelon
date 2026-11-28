@@ -313,7 +313,7 @@ These are candidates for the backlog, not tickets. Ticketing them is the Senior 
 
 ### Open questions for the Senior PM / Brain
 
-a. **Known limit 11: carry or fix.** A Captain or SAG is admitted by role alone in D50's participant-row policy and fleet seed. Accepted for now on 2026-11-23.
+a. **Known limit 11: carry or fix.** A Captain or SAG is admitted by role alone in D50's participant-row policy and fleet seed. Accepted for now on 2026-11-23. **Senior PM, 2026-11-28: carry it into this handoff as a known limit; not fixed before the cutover.** (The suspended-leader half of the limit was restated to the Senior PM the same day; see the log.)
 
 b. **Beacon retention (a Pillar question).** The staging retention job clears beacon coordinates after 30 days and keeps the row. Pillar II v1.2.0 §2 says the whole row is deleted. The Data Safety table matches the job, so it was left unchanged (copy list row 4.6). The brief already lists the change to row deletion as unscheduled work.
 

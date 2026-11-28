@@ -2281,3 +2281,7 @@ Notes:
   Race Control in existence (unmerged PoC branches, legacy ride channel); the Cloudflare staging
   portal is built from the trunk and has none. The July preview deployment itself was not deleted.
   Rebuilding Race Control on the role-scoped channels is later work (Brain item: Race Control scope).
+- 2026-11-28: known limit 11 (a ride's Captain or SAG admitted by role alone) — Senior PM chose to
+  carry it into the Sprint 2 handoff, not fix it before the cutover. The recommendation put to
+  him described only the "never opened the ride" half; the "suspended" half was restated to him
+  afterwards so the decision can be revisited.
