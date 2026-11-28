@@ -2276,3 +2276,8 @@ Notes:
   hydration trigger drop 20261118030000 with the cutover flag set in the same transaction,
   legacy channel drop 20261123020000) each ran clean inside a forced-rollback transaction.
   Nothing applied: ledger still 87 rows, the trigger and both legacy channel policies still present.
+- 2026-11-28: old staging web Race Control retired (Senior PM: "retire it now"). The stable Vercel
+  address `vechelon-rail3-staging.vercel.app` was removed and returns 404. It was the only web
+  Race Control in existence (unmerged PoC branches, legacy ride channel); the Cloudflare staging
+  portal is built from the trunk and has none. The July preview deployment itself was not deleted.
+  Rebuilding Race Control on the role-scoped channels is later work (Brain item: Race Control scope).

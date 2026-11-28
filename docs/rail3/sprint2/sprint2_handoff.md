@@ -317,7 +317,7 @@ a. **Known limit 11: carry or fix.** A Captain or SAG is admitted by role alone 
 
 b. **Beacon retention (a Pillar question).** The staging retention job clears beacon coordinates after 30 days and keeps the row. Pillar II v1.2.0 §2 says the whole row is deleted. The Data Safety table matches the job, so it was left unchanged (copy list row 4.6). The brief already lists the change to row deletion as unscheduled work.
 
-c. **The old Vercel copy of staging Race Control** (`vechelon-rail3-staging.vercel.app`): retire or leave. Checked 2026-11-28: it is the ONLY web Race Control that exists (built from the unmerged PoC branches, on the legacy ride channel). The Cloudflare staging portal is built from the trunk and has no Race Control. After the cutover the Vercel copy would load and show an empty map; there is no replacement until Race Control is rebuilt on the role-scoped channels.
+c. **The old Vercel copy of staging Race Control** (`vechelon-rail3-staging.vercel.app`): retire or leave. Checked 2026-11-28: it is the ONLY web Race Control that exists (built from the unmerged PoC branches, on the legacy ride channel). The Cloudflare staging portal is built from the trunk and has no Race Control. After the cutover the Vercel copy would load and show an empty map; there is no replacement until Race Control is rebuilt on the role-scoped channels. **RETIRED 2026-11-28 by the Senior PM's decision:** the stable address was removed (it now returns 404). The underlying preview deployment from 2026-07-13 still exists at its per-deploy address and was left in place; the address can be re-pointed to it if ever needed.
 
 d. **A signed-in walk of the redeployed staging portal is still owed.**
 
