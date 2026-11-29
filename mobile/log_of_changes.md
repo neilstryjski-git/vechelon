@@ -2410,3 +2410,9 @@ latest-wins lane).
   stand-in. They wait for the engine's first fix, as before.
 
 Tests: 15 in `tests/joinPosition.test.mjs`. Unit suite 312 pass.
+
+## 2026-11-29 — versionCode 7 build (D105 + D104)
+
+Approved by the Senior PM 2026-11-29. Production profile, staging-backed, cut from W317 after
+merging `rail3-integration` (PRs #177 and #178). Code commit and stamp: `fb4c855`. For internal
+testing only; the open test stays on versionCode 6. November build 7 of 15.
