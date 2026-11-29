@@ -2256,3 +2256,63 @@ long-standing deepLinkAuth errors.
   mark and a join is recovered by the receivers' roster refresh on resume. (9) `broadcast_send` is
   one more measurement-sink row per send, beside `gps_ping`; no coordinates, no product table.
   (10) a failed route write is retried on the next fix, not sooner; no worse than before.
+## 2026-11-28 — D104: a stand-in position at join
+
+Found the same day (versionCode 6, ride 34bd1919): a rider who joined indoors was in the Captain's
+roster and not on the map for 1 min 52 s, until the engine's first fix.
+
+LLD decisions:
+- `lib/joinPosition.ts` (new, pure, node-tested): which quick position may stand in. Not older
+  than 2 minutes (the Stopped threshold's default), not worse than 150 m reported accuracy, never
+  the 0,0 placeholder, never a future-stamped fix. Otherwise nothing is sent and the engine's
+  first fix is awaited as before.
+- Source: the OS last-known position (asked for with the same age limit); if none is usable, one
+  fresh Balanced-accuracy fix, bounded at 8 s. Both read through `bounded()` (D105).
+- Where: inside the engine-start effect in `useFleetPositions`, so it runs under the SAME gate as
+  all position sharing (ride, rider, background permission granted). Nothing is shared earlier.
+- What is done with it: (1) stored as my last-known by `persistJoinPosition`, a single conditional
+  UPDATE that only writes when the row has no position or an older one, so it can never move a
+  newer engine write back in time; (2) sent once as a `stopped` position through the D105
+  latest-wins lane, with the fix's own timestamp. Same channels as any position of mine
+  (`sendTopicsFor`), so who can receive it is unchanged.
+- Skipped as soon as the engine has a fix, and on leave. Outcome logged as `join_position`
+  (source, used, engine_first), never coordinates.
+
+Departures from the ticket text:
+- The ticket said to send the position BEFORE the join announcement. The join announcement is
+  sent when the join row is written, which is before the consent flow completes, so a position
+  cannot precede it. Awake phones get the stand-in as a live position instead; locked phones read
+  the stored one on unlock.
+- A live position is aged by receivers from when it ARRIVES. That is why the stand-in is capped
+  at 2 minutes old and sent as `stopped`, not `active`.
+
+Tests: `tests/joinPosition.test.mjs` (7 cases). Unit suite 301 pass; tsc clean apart from the
+long-standing deepLinkAuth errors. Stacked on the D105 branch (it uses `bounded` and the
+latest-wins lane).
+
+### D104 review r1 (stride:task-reviewer: changes requested; 0 critical, 3 important, 5 minor)
+
+- IMPORTANT 1 and 2, FIXED: the stand-in was not ordered after the join. For a rider who already
+  had background permission it ran at once, before the join row existed: the store matched no row
+  and the send was refused by the server (answered 202, dropped). It now waits for the join to
+  settle and for this rider's consent step (`joinReady`, read through a ref so the engine effect
+  is not restarted), for up to 8 s.
+- IMPORTANT 3, FIXED: the quick fix no longer can raise the system location-accuracy dialog
+  (`mayShowUserSettingsDialog: false`).
+- Minor 4, FIXED: sent only when the store changed the row, so "a real join" is the trigger.
+  Reopening the map mid-ride writes nothing and sends nothing; a moving rider is not flipped to
+  Stopped by their own stand-in.
+- Minor 5, FIXED: the store never lands on a row carrying a departure mark.
+- Minor 6, FIXED for the stand-in: it waits for the first-ride consent step for THIS rider on this
+  open, not only the device's OS grant. The reviewer notes the ENGINE has the same per-device gap
+  (a second account on a phone that already granted background location starts sharing while
+  its explainer is still showing). That predates this ticket and is NOT changed here; raised to
+  the Senior PM.
+- Minor 7, FIXED: negative reported accuracy is refused.
+- Minor 8, FIXED: the sequence is now `runJoinStandIn` in `lib/joinPosition.ts` with injected
+  effects; 8 new tests cover join not settled, engine first at each step, leave mid-flight, a
+  store that changed nothing, and throwing lookups.
+- Consequence to know: a first-time rider who takes longer than 8 s on the explainer gets no
+  stand-in. They wait for the engine's first fix, as before.
+
+Tests: 15 in `tests/joinPosition.test.mjs`. Unit suite 312 pass.
