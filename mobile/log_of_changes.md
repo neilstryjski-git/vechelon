@@ -2416,3 +2416,58 @@ Tests: 15 in `tests/joinPosition.test.mjs`. Unit suite 312 pass.
 Approved by the Senior PM 2026-11-29. Production profile, staging-backed, cut from W317 after
 merging `rail3-integration` (PRs #177 and #178). Code commit and stamp: `fb4c855`. For internal
 testing only; the open test stays on versionCode 6. November build 7 of 15.
+## 2026-11-29 — W318: battery setting checked at every ride start, with Android's one-tap Allow
+
+Raised by the Senior PM: an aware user had seen the old prompt and believed the setting was done;
+the phone was on Optimised (and went 48 minutes without delivering, D105).
+
+- STEP ONE, Play policy, done before code. Android's "Optimize for Doze and App Standby" page:
+  the direct request (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) is prohibited "unless the
+  core function of the app is adversely affected"; its acceptable-use table lists "Safety app:
+  apps that keep their users and their families safe" as Acceptable. Vechelon's core function is
+  live position and Beacon on a ride, which Doze's network suspension breaks. Judged to qualify;
+  Google's reviewers make the final call, so this is a risk to watch at the next submission.
+- `lib/batteryExemption.ts` (new, pure, 10 tests): read the setting; silent when exempt or
+  unreadable; otherwise warn, open the one-tap dialog, READ THE SETTING BACK, then confirm or say
+  plainly that it is unchanged.
+- `lib/batteryGuards.ts`: `checkBatteryExemptionOnRideStart` replaces
+  `promptOemExclusionOnFirstJoin` (removed, with its once-per-rider flag). Setting read through
+  expo-battery; dialog through expo-intent-launcher with the app's package. If the dialog cannot
+  open, the manual steps and the app's settings page are offered.
+- `RideMapScreen.tsx`: called at every ride start, not awaited (R3-49). The Battery Saver check
+  now follows it so the two never stack. Outcome logged as `battery_exemption_check`.
+- `app.config.ts`: declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. NEW MANIFEST PERMISSION: needs
+  a new build.
+- Wording is PROPOSED in the copy list (section W318) and must be approved before merge.
+- One-tap audit of the other start-up requests: location while using the app and notifications
+  already use Android's one-tap dialogs. Background location ("Allow all the time") has no
+  one-tap dialog on Android 11+, and Battery Saver has none; neither can be made one-tap.
+
+Tests: unit suite 322 pass; tsc clean apart from the two known deepLinkAuth errors. Not built.
+
+### W318 review r1 (stride:task-reviewer: changes requested; 2 critical, 3 important, 3 minor)
+
+- CRITICAL 1 and IMPORTANT 2, FIXED: the result messages are now awaited to dismissal, so the
+  Battery Saver advisory that follows can no longer cover or replace the confirmation. While
+  the check is on screen (`isBatteryExemptionFlowActive`), the screen-lock Saver watcher and the
+  self-health prompt hold back: returning from Android's dialog looks like an unlock to both.
+- CRITICAL 2: device validation on a Samsung is a field step, still owed. Not built.
+- IMPORTANT 1, FIXED: the package for the one-tap dialog is now the installed application id,
+  read natively (`expo-application`, NEW NATIVE DEPENDENCY, ~6.0.2). The app config was wrong
+  after an over-the-air update on `ca.vechelon` (it named the test package).
+- IMPORTANT 3, FIXED: the "Stay on the map when pocketed" guidance is awaited before the battery
+  check starts, so the battery warning cannot replace it at every ride start.
+- Minor, fixed: a message that never reports back is given up on after 2 minutes; one check at
+  a time; stale comments; "dialog could not open" is now its own logged outcome
+  (`dialog_unavailable`).
+- Left as is: the background-location guidance has no give-up timer of its own. If that alert is
+  lost by Android, the battery check for that ride open does not run; the next ride open does.
+
+Tests: 13 in `tests/batteryExemption.test.mjs`. Unit suite 325 pass; tsc clean (bar deepLinkAuth).
+
+### W318 wording approved (Senior PM, 2026-11-29)
+
+All three messages approved as proposed. Two rulings: the label is spelled "Optimized" to match
+the phone's own screen; showing the warning at every ride start while the setting is wrong is
+confirmed as an accepted device advisory (R3-49 names the OEM exclusion prompt). The hold on
+PR #179 is lifted. Still not built; device validation on a Samsung owed.
