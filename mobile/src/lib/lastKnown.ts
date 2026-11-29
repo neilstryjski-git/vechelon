@@ -20,6 +20,7 @@
 
 import { supabase } from './supabase';
 import { logMeasurement } from './measure';
+import { bounded } from './sendBound';
 
 export type LastKnownTrigger = 'stop' | 'throttle' | 'beacon' | 'headless';
 
@@ -56,17 +57,29 @@ export async function persistMyParticipantPatch(
 ): Promise<boolean> {
   let err: string | null = null;
   try {
-    const { data } = await supabase.auth.getSession();
-    const uid = data.session?.user?.id;
-    if (!uid) return false;
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
-      const { error } = await supabase
-        .from('ride_participants')
-        .update(patch)
-        .eq('ride_id', rideId)
-        .eq('account_id', uid);
-      err = error?.message ?? null;
-      if (!error) break;
+    // D105: bounded, both the session read (an expired token refreshes over the network) and the
+    // write. A request the network never answers used to wait indefinitely; now it reports
+    // 'timeout' and the next throttle tick writes a fresher position anyway.
+    const session = await bounded(() => supabase.auth.getSession());
+    if (session.kind !== 'done') {
+      err = session.kind === 'timeout' ? 'timeout (session)' : 'exception (session)';
+    } else {
+      const uid = session.value.data.session?.user?.id;
+      if (!uid) return false;
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        const r = await bounded((signal) =>
+          Promise.resolve(
+            supabase
+              .from('ride_participants')
+              .update(patch)
+              .eq('ride_id', rideId)
+              .eq('account_id', uid)
+              .abortSignal(signal),
+          ),
+        );
+        err = r.kind === 'done' ? (r.value.error?.message ?? null) : r.kind;
+        if (!err) break;
+      }
     }
   } catch (e) {
     err = e instanceof Error ? e.message : String(e);
