@@ -2471,3 +2471,11 @@ All three messages approved as proposed. Two rulings: the label is spelled "Opti
 the phone's own screen; showing the warning at every ride start while the setting is wrong is
 confirmed as an accepted device advisory (R3-49 names the OEM exclusion prompt). The hold on
 PR #179 is lifted. Still not built; device validation on a Samsung owed.
+
+## 2026-11-29 — versionCode 8 build (W318 on top of versionCode 7)
+
+Approved by the Senior PM 2026-11-29 ("I do want it built in November"). Production profile,
+staging-backed, cut from W317 after merging `rail3-integration` (PR #179). Code commit and stamp:
+`ca2d579`. Adds the manifest permission REQUEST_IGNORE_BATTERY_OPTIMIZATIONS and the native
+library expo-application. For internal testing only, and NOT to be uploaded until the walk on
+versionCode 7 is done. November build 8 of 15.
