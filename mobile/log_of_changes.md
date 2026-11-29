@@ -2365,3 +2365,10 @@ Tests: unit suite 322 pass; tsc clean apart from the two known deepLinkAuth erro
   lost by Android, the battery check for that ride open does not run; the next ride open does.
 
 Tests: 13 in `tests/batteryExemption.test.mjs`. Unit suite 325 pass; tsc clean (bar deepLinkAuth).
+
+### W318 wording approved (Senior PM, 2026-11-29)
+
+All three messages approved as proposed. Two rulings: the label is spelled "Optimized" to match
+the phone's own screen; showing the warning at every ride start while the setting is wrong is
+confirmed as an accepted device advisory (R3-49 names the OEM exclusion prompt). The hold on
+PR #179 is lifted. Still not built; device validation on a Samsung owed.

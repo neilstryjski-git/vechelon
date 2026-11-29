@@ -168,8 +168,9 @@ export function getOemBatteryInstructions(): OemBatteryInstructions {
 // opened Android's list of all apps, and never checked the result. The sequence and its tests
 // are in batteryExemption.ts; this binds the platform calls and holds the wording.
 //
-// WORDING: proposed in docs/rail3/sprint1/voice_tone_copy_list.md (W318), pending Senior PM
-// approval. Do not change it here without changing it there.
+// WORDING: approved by the Senior PM 2026-11-29 (docs/rail3/sprint1/voice_tone_copy_list.md,
+// section W318). "Optimized" is spelled as the phone's own screen spells it, on purpose, so the
+// rider recognises the word there. Do not change it here without changing it there.
 
 // true = exempt ("Unrestricted"), false = optimised, null = could not be read.
 export async function readBatteryExempt(): Promise<boolean | null> {
@@ -203,7 +204,7 @@ async function requestBatteryExemption(): Promise<boolean> {
 function showExemptionWarning(): Promise<ExemptionWarningChoice> {
   return new Promise((resolve) => {
     Alert.alert(
-      'Battery setting: Optimised',
+      'Battery setting: Optimized',
       'Your phone may stop Vechelon sending your location when the screen is locked. ' +
         'Allow Vechelon to run in the background so your position keeps updating on the ride.',
       [
@@ -230,7 +231,7 @@ function showExemptionStillOptimised(): Promise<void> {
   const { steps } = getOemBatteryInstructions();
   return new Promise((resolve) => {
     Alert.alert(
-      'Still set to Optimised',
+      'Still set to Optimized',
       `Your location may stop updating when your phone is locked. To change it yourself:\n\n${steps}`,
       [
         { text: 'Not now', style: 'cancel', onPress: () => resolve() },

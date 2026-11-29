@@ -127,7 +127,7 @@ Who sees it: everyone on the ride. Every row is visible to every role (W288, `ro
 
 ---
 
-## W318 (PROPOSED 2026-11-29, awaiting Senior PM approval): battery setting check at every ride start
+## W318 (APPROVED by the Senior PM 2026-11-29): battery setting check at every ride start
 
 Replaces the one-time "Keep Vechelon running on {manufacturer}" prompt (W177), which is removed.
 Shown at ride start only while the phone's battery setting for Vechelon is still Optimised.
@@ -135,17 +135,17 @@ Nothing is shown when it is already Unrestricted. All Android only. Source: `mob
 
 | # | Text | Where | Status |
 |-|-|-|-|
-| W318.1 | `Battery setting: Optimised` | Warning title | PROPOSED |
-| W318.2 | `Your phone may stop Vechelon sending your location when the screen is locked. Allow Vechelon to run in the background so your position keeps updating on the ride.` | Warning body | PROPOSED |
-| W318.3 | `Not now` / `Allow` | Warning buttons. `Allow` opens Android's own one-tap dialog (system wording, not ours) | PROPOSED |
-| W318.4 | `Battery setting: Unrestricted` / `Vechelon can keep sending your location with the screen locked.` | Confirmation after the setting is read back as changed | PROPOSED |
-| W318.5 | `Still set to Optimised` / `Your location may stop updating when your phone is locked. To change it yourself:` + the existing per-manufacturer steps | Shown when the setting is unchanged after the dialog | PROPOSED |
-| W318.6 | `Not now` / `Open settings` | Buttons on W318.5; the second opens Vechelon's own settings page | PROPOSED |
+| W318.1 | `Battery setting: Optimized` | Warning title | APPROVED 2026-11-29 |
+| W318.2 | `Your phone may stop Vechelon sending your location when the screen is locked. Allow Vechelon to run in the background so your position keeps updating on the ride.` | Warning body | APPROVED 2026-11-29 |
+| W318.3 | `Not now` / `Allow` | Warning buttons. `Allow` opens Android's own one-tap dialog (system wording, not ours) | APPROVED 2026-11-29 |
+| W318.4 | `Battery setting: Unrestricted` / `Vechelon can keep sending your location with the screen locked.` | Confirmation after the setting is read back as changed | APPROVED 2026-11-29 |
+| W318.5 | `Still set to Optimized` / `Your location may stop updating when your phone is locked. To change it yourself:` + the existing per-manufacturer steps | Shown when the setting is unchanged after the dialog | APPROVED 2026-11-29 |
+| W318.6 | `Not now` / `Open settings` | Buttons on W318.5; the second opens Vechelon's own settings page | APPROVED 2026-11-29 |
 
-Questions for the Senior PM:
-1. Spelling: Samsung's own screen says "Optimized". Match the phone's label, or keep our spelling "Optimised"?
-2. Pillar II §5.1 names two device advisories (self-health, Battery Saver). This one predates G34 as the W177 first-join prompt, and now appears at EVERY ride start while the setting is wrong. Confirm that is within the intended exceptions.
-3. W318.2 does not promise tracking ("may stop"), in line with the rule that these mitigations reduce but cannot remove the risk.
+Rulings by the Senior PM, 2026-11-29:
+1. Spelling: "Optimized", matching the label on the phone's own screen, so the rider recognises it there. This is a deliberate exception to our usual spelling, for this label only.
+2. Frequency: confirmed. Showing the warning at every ride start while the setting is wrong is an accepted device advisory. Pillar III R3-49 already lists the "OEM exclusion prompt" among the committed power advisories; this is that prompt. It remains a prompt, never a precondition.
+3. The wording does not promise tracking ("may stop"), in line with the rule that these mitigations reduce but cannot remove the risk.
 
 ---
 
