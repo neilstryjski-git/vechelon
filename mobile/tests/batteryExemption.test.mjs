@@ -12,8 +12,9 @@ function rig(reads, over = {}) {
     readExempt: async () => (calls.push('read'), queue.length > 1 ? queue.shift() : queue[0]),
     showWarning: async () => (calls.push('warn'), 'allow'),
     requestExemption: async () => (calls.push('request'), true),
-    showConfirmed: () => calls.push('confirmed'),
-    showStillOptimised: (opened) => calls.push(`still:${opened}`),
+    showConfirmed: async () => void calls.push('confirmed'),
+    showStillOptimised: async (opened) => void calls.push(`still:${opened}`),
+    wait: () => new Promise(() => {}), // the settle timer never fires unless a test wants it
     ...over,
   };
   return { calls, deps };
@@ -61,10 +62,10 @@ test('dialog shown but setting unchanged: told plainly, never confirmed', async 
 
 test('dialog could not be opened: manual route offered', async () => {
   let t = rig([false, false], { requestExemption: async () => false });
-  assert.equal(await runBatteryExemptionCheck(t.deps), 'still_optimised');
+  assert.equal(await runBatteryExemptionCheck(t.deps), 'dialog_unavailable');
   assert.equal(t.calls.at(-1), 'still:false');
   t = rig([false, false], { requestExemption: async () => { throw new Error('no activity'); } });
-  assert.equal(await runBatteryExemptionCheck(t.deps), 'still_optimised');
+  assert.equal(await runBatteryExemptionCheck(t.deps), 'dialog_unavailable');
   assert.equal(t.calls.at(-1), 'still:false');
 });
 
@@ -84,4 +85,37 @@ test('not Android: nothing at all', async () => {
 test('a warning that throws ends quietly', async () => {
   const { deps } = rig([false], { showWarning: async () => { throw new Error('ui'); } });
   assert.equal(await runBatteryExemptionCheck(deps), 'error');
+});
+
+// Review r1: the result message must be DISMISSED before the sequence ends, because the caller
+// shows the Battery Saver advisory next and a later alert replaces an earlier one.
+test('the sequence does not end until the confirmation is dismissed', async () => {
+  let dismiss;
+  const { deps } = rig([false, true], { showConfirmed: () => new Promise((r) => { dismiss = r; }) });
+  let ended = false;
+  const p = runBatteryExemptionCheck(deps).then((o) => ((ended = true), o));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ended, false, 'still waiting on the rider');
+  dismiss();
+  assert.equal(await p, 'granted');
+});
+
+test('the sequence does not end until the unchanged message is dismissed', async () => {
+  let dismiss;
+  const { deps } = rig([false, false], { showStillOptimised: () => new Promise((r) => { dismiss = r; }) });
+  let ended = false;
+  const p = runBatteryExemptionCheck(deps).then((o) => ((ended = true), o));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ended, false);
+  dismiss();
+  assert.equal(await p, 'still_optimised');
+});
+
+test('a message that never reports back is given up on, so what follows still runs', async () => {
+  // warning never answers -> treated as Not now
+  let t = rig([false], { showWarning: () => new Promise(() => {}), wait: async () => {} });
+  assert.equal(await runBatteryExemptionCheck(t.deps), 'declined');
+  // confirmation never answers -> still ends as granted
+  t = rig([false, true], { showConfirmed: () => new Promise(() => {}), wait: async () => {} });
+  assert.equal(await runBatteryExemptionCheck(t.deps), 'granted');
 });

@@ -2345,3 +2345,23 @@ the phone was on Optimised (and went 48 minutes without delivering, D105).
   one-tap dialog on Android 11+, and Battery Saver has none; neither can be made one-tap.
 
 Tests: unit suite 322 pass; tsc clean apart from the two known deepLinkAuth errors. Not built.
+
+### W318 review r1 (stride:task-reviewer: changes requested; 2 critical, 3 important, 3 minor)
+
+- CRITICAL 1 and IMPORTANT 2, FIXED: the result messages are now awaited to dismissal, so the
+  Battery Saver advisory that follows can no longer cover or replace the confirmation. While
+  the check is on screen (`isBatteryExemptionFlowActive`), the screen-lock Saver watcher and the
+  self-health prompt hold back: returning from Android's dialog looks like an unlock to both.
+- CRITICAL 2: device validation on a Samsung is a field step, still owed. Not built.
+- IMPORTANT 1, FIXED: the package for the one-tap dialog is now the installed application id,
+  read natively (`expo-application`, NEW NATIVE DEPENDENCY, ~6.0.2). The app config was wrong
+  after an over-the-air update on `ca.vechelon` (it named the test package).
+- IMPORTANT 3, FIXED: the "Stay on the map when pocketed" guidance is awaited before the battery
+  check starts, so the battery warning cannot replace it at every ride start.
+- Minor, fixed: a message that never reports back is given up on after 2 minutes; one check at
+  a time; stale comments; "dialog could not open" is now its own logged outcome
+  (`dialog_unavailable`).
+- Left as is: the background-location guidance has no give-up timer of its own. If that alert is
+  lost by Android, the battery check for that ride open does not run; the next ride open does.
+
+Tests: 13 in `tests/batteryExemption.test.mjs`. Unit suite 325 pass; tsc clean (bar deepLinkAuth).

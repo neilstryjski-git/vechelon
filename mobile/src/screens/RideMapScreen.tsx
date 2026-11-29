@@ -405,27 +405,33 @@ const RideMapScreen: React.FC = () => {
     // from the app's system Settings. So a silent `denied` here is the EXPECTED first
     // outcome, and the field walk's frozen-while-locked symptom. Guide the rider there
     // explicitly; the AppState re-check effect below picks up the grant when they return.
-    if (consented && bg !== 'granted') {
-      Alert.alert(
-        'Stay on the map when pocketed',
-        'To keep sharing your position after your screen locks, set location access to "Allow all the time" in Settings. Without it, the group sees you go to sleep when you pocket your phone.',
-        [
-          { text: 'Not now', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => { void Linking.openSettings(); } },
-        ],
-      );
-    }
-    // W177 advisories fired AT JOIN (when the rider commits to a tracked ride) — the
-    // conventional "you're starting an activity that needs background power" moment,
-    // not reactively at screen-lock. One-time OEM battery-exclusion + a Battery-Saver
-    // check (only alerts if it's actually on). Android-only no-ops elsewhere; both
-    // advisory, never blocking.
+    // Review r1 (W318): this alert is AWAITED to dismissal before the battery check may show its
+    // own. A later alert replaces an earlier one on Android, and the battery warning now appears
+    // at every ride start, so without this the guidance below could be hidden every time.
+    const backgroundGuidance: Promise<void> =
+      consented && bg !== 'granted'
+        ? new Promise<void>((resolve) => {
+            Alert.alert(
+              'Stay on the map when pocketed',
+              'To keep sharing your position after your screen locks, set location access to "Allow all the time" in Settings. Without it, the group sees you go to sleep when you pocket your phone.',
+              [
+                { text: 'Not now', style: 'cancel', onPress: () => resolve() },
+                { text: 'Open Settings', onPress: () => { resolve(); void Linking.openSettings(); } },
+              ],
+              { cancelable: true, onDismiss: () => resolve() },
+            );
+          })
+        : Promise.resolve();
+    // Device advisories AT JOIN (when the rider commits to a tracked ride): the battery setting
+    // check, then a Battery Saver check (alerts only if it is actually on). Android-only no-ops
+    // elsewhere; advisory, never blocking.
     // W318: the battery setting is READ at every ride start. Silent when already Unrestricted;
     // otherwise a warning with Android's one-tap Allow, and the setting is read back after.
     // The Battery Saver check follows it so the two advisories never stack. Neither is awaited:
     // advisory only, never a precondition for the join or the engine (R3-49).
     const rideIdAtCheck = rideId;
-    void checkBatteryExemptionOnRideStart()
+    void backgroundGuidance
+      .then(() => checkBatteryExemptionOnRideStart())
       .then((outcome) => {
         void logMeasurement({ rideId: rideIdAtCheck, kind: 'app_state_change', payload: { event: 'battery_exemption_check', outcome } });
       })

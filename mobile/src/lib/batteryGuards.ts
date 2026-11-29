@@ -1,7 +1,7 @@
 import { Alert, AppState, Linking, Platform } from 'react-native';
 import * as Battery from 'expo-battery';
 import * as Device from 'expo-device';
-import Constants from 'expo-constants';
+import * as Application from 'expo-application';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createScreenLockSaverWatcher, type AppStateLike } from './advisoryPolicy';
@@ -114,7 +114,9 @@ export function watchBatterySaverOnScreenLock(
       return () => sub.remove();
     },
     readSaver: isBatterySaverOn,
-    isSelfHealthPromptActive: opts.isSelfHealthPromptActive ?? (() => false),
+    // Also held back while the W318 battery check is on screen (its system dialog looks like a
+    // lock and unlock to this watcher).
+    isSelfHealthPromptActive: () => exemptionFlowActive || (opts.isSelfHealthPromptActive?.() ?? false),
     show: showBatterySaverAdvisory,
   });
 }
@@ -126,14 +128,14 @@ export function watchBatterySaverOnScreenLock(
 // by the unified resume-nudge in useFleetPositions.onResume, which re-asserts the engine on every
 // unlock regardless of cause (Saver, OEM-suspend, or a warm-up strand). See D90 / W277.
 
-// --- Per-app OEM battery optimisation (first join) --------------------------------
+// --- Per-app battery optimisation: manual steps by manufacturer -------------------
 
 export type OemBatteryInstructions = { manufacturer: string; steps: string };
 
 // OEM-specific exclusion steps, selected by device manufacturer. Generic fallback for
 // anything not in the known list (edge case). Deep OEM screens aren't standard
-// intents, so the steps are instructional; the prompt links to the closest standard
-// settings screen.
+// intents, so the steps are instructional. They are shown only when Android's one-tap
+// dialog did not change the setting, beside a button to Vechelon's own settings page.
 export function getOemBatteryInstructions(): OemBatteryInstructions {
   const m = (Device.manufacturer ?? '').toLowerCase();
   if (m.includes('samsung')) {
@@ -182,7 +184,10 @@ export async function readBatteryExempt(): Promise<boolean | null> {
 // Android's own one-tap "Allow" dialog for THIS app. Resolves when the dialog closes; false if
 // it could not be opened (the caller then offers the manual route).
 async function requestBatteryExemption(): Promise<boolean> {
-  const pkg = Constants.expoConfig?.android?.package;
+  // The INSTALLED application id, read natively (review r1). The app config is not safe here:
+  // after an over-the-air update it is the update's config, evaluated without the build profile,
+  // which names the test package instead of ca.vechelon.
+  const pkg = Application.applicationId;
   if (!pkg) return false;
   try {
     await IntentLauncher.startActivityAsync(
@@ -210,33 +215,63 @@ function showExemptionWarning(): Promise<ExemptionWarningChoice> {
   });
 }
 
-function showExemptionConfirmed(): void {
-  Alert.alert('Battery setting: Unrestricted', 'Vechelon can keep sending your location with the screen locked.');
+function showExemptionConfirmed(): Promise<void> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Battery setting: Unrestricted',
+      'Vechelon can keep sending your location with the screen locked.',
+      [{ text: 'OK', onPress: () => resolve() }],
+      { cancelable: true, onDismiss: () => resolve() },
+    );
+  });
 }
 
-function showExemptionStillOptimised(): void {
+function showExemptionStillOptimised(): Promise<void> {
   const { steps } = getOemBatteryInstructions();
-  Alert.alert(
-    'Still set to Optimised',
-    `Your location may stop updating when your phone is locked. To change it yourself:\n\n${steps}`,
-    [
-      { text: 'Not now', style: 'cancel' },
-      { text: 'Open settings', onPress: () => { void Linking.openSettings().catch(() => {}); } },
-    ],
-  );
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Still set to Optimised',
+      `Your location may stop updating when your phone is locked. To change it yourself:\n\n${steps}`,
+      [
+        { text: 'Not now', style: 'cancel', onPress: () => resolve() },
+        {
+          text: 'Open settings',
+          onPress: () => {
+            resolve();
+            void Linking.openSettings().catch(() => {});
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: () => resolve() },
+    );
+  });
+}
+
+// True from the moment the check starts until its last message is dismissed. While true, the
+// screen-lock Battery Saver watcher and the self-health prompt hold back: opening Android's
+// dialog pauses the app, and coming back from it looks like an unlock to both (review r1).
+let exemptionFlowActive = false;
+export function isBatteryExemptionFlowActive(): boolean {
+  return exemptionFlowActive;
 }
 
 // Run at EVERY ride start. Silent when the setting is already Unrestricted or cannot be read.
 // Advisory and non-blocking (R3-49): callers do not await this before joining or tracking.
-export async function checkBatteryExemptionOnRideStart(): Promise<ExemptionOutcome> {
-  return runBatteryExemptionCheck({
-    os: Platform.OS,
-    readExempt: readBatteryExempt,
-    showWarning: showExemptionWarning,
-    requestExemption: requestBatteryExemption,
-    showConfirmed: showExemptionConfirmed,
-    showStillOptimised: showExemptionStillOptimised,
-  });
+export async function checkBatteryExemptionOnRideStart(): Promise<ExemptionOutcome | 'in_progress'> {
+  if (exemptionFlowActive) return 'in_progress'; // one at a time; a second ride open does not restart it
+  exemptionFlowActive = true;
+  try {
+    return await runBatteryExemptionCheck({
+      os: Platform.OS,
+      readExempt: readBatteryExempt,
+      showWarning: showExemptionWarning,
+      requestExemption: requestBatteryExemption,
+      showConfirmed: showExemptionConfirmed,
+      showStillOptimised: showExemptionStillOptimised,
+    });
+  } finally {
+    exemptionFlowActive = false;
+  }
 }
 
 // --- Active-ride wakelock ---------------------------------------------------------
