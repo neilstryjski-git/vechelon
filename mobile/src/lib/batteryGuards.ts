@@ -1,10 +1,11 @@
-import { Alert, AppState, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Alert, AppState, Linking, Platform } from 'react-native';
 import * as Battery from 'expo-battery';
 import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createScreenLockSaverWatcher, type AppStateLike } from './advisoryPolicy';
+import { runBatteryExemptionCheck, type ExemptionOutcome, type ExemptionWarningChoice } from './batteryExemption';
 
 // Battery guards (W177 / Pillar II §2 Battery Saver & OEM mitigation, Pillar III
 // R3-05/R3-06, SD-010, R-001).
@@ -14,7 +15,8 @@ import { createScreenLockSaverWatcher, type AppStateLike } from './advisoryPolic
 // both and holds a wakelock during an active ride:
 //
 //   1. Battery Saver / Low Power Mode  -> BATTERY_SAVER_SETTINGS        (R3-05/R3-06)
-//   2. Per-app OEM battery optimisation -> IGNORE_BATTERY_OPTIMIZATION_SETTINGS  (first join)
+//   2. Per-app battery optimisation     -> Android's one-tap exemption dialog, checked at every
+//                                          ride start and read back afterwards (W318)
 //
 // These are DISTINCT system settings — one does not cover the other (pitfall), so they
 // have separate detection and separate prompts. Every prompt is advisory: it NEVER
@@ -25,7 +27,6 @@ import { createScreenLockSaverWatcher, type AppStateLike } from './advisoryPolic
 // (which lives on the held W172 chain) calls these on join / screen-lock / ride end.
 
 const RIDE_WAKELOCK_TAG = 'rail3-active-ride';
-const OEM_PROMPT_SEEN_PREFIX = 'rail3:oem-battery-exclusion-seen:';
 
 const isAndroid = Platform.OS === 'android';
 
@@ -159,51 +160,83 @@ export function getOemBatteryInstructions(): OemBatteryInstructions {
   };
 }
 
-async function openIgnoreBatteryOptimisationSettings(): Promise<void> {
+// --- W318: battery setting check at every ride start --------------------------------
+//
+// Replaces the one-time promptOemExclusionOnFirstJoin (W177), which showed once per rider,
+// opened Android's list of all apps, and never checked the result. The sequence and its tests
+// are in batteryExemption.ts; this binds the platform calls and holds the wording.
+//
+// WORDING: proposed in docs/rail3/sprint1/voice_tone_copy_list.md (W318), pending Senior PM
+// approval. Do not change it here without changing it there.
+
+// true = exempt ("Unrestricted"), false = optimised, null = could not be read.
+export async function readBatteryExempt(): Promise<boolean | null> {
+  if (!isAndroid) return null;
   try {
-    await IntentLauncher.startActivityAsync(
-      IntentLauncher.ActivityAction.IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
-    );
+    return !(await Battery.isBatteryOptimizationEnabledAsync());
   } catch {
-    // never throw into the ride flow
+    return null;
   }
 }
 
-// One-time-per-rider (keyed by rider id, like the first-ride explainer) advisory
-// prompt to exclude Vechelon from OEM battery optimisation, with OEM-specific steps.
-// Advisory and non-blocking; returns whether a prompt fired.
-export async function promptOemExclusionOnFirstJoin(
-  riderId: string,
-): Promise<boolean> {
-  if (!isAndroid || !riderId) return false;
-  const key = OEM_PROMPT_SEEN_PREFIX + riderId;
+// Android's own one-tap "Allow" dialog for THIS app. Resolves when the dialog closes; false if
+// it could not be opened (the caller then offers the manual route).
+async function requestBatteryExemption(): Promise<boolean> {
+  const pkg = Constants.expoConfig?.android?.package;
+  if (!pkg) return false;
   try {
-    if ((await AsyncStorage.getItem(key)) === 'true') return false;
+    await IntentLauncher.startActivityAsync(
+      IntentLauncher.ActivityAction.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+      { data: `package:${pkg}` },
+    );
+    return true;
   } catch {
-    // storage read failed — fall through and show it (harmless to show again)
+    return false;
   }
+}
 
-  const markSeen = () => {
-    void AsyncStorage.setItem(key, 'true').catch(() => {});
-  };
-  const { manufacturer, steps } = getOemBatteryInstructions();
+function showExemptionWarning(): Promise<ExemptionWarningChoice> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Battery setting: Optimised',
+      'Your phone may stop Vechelon sending your location when the screen is locked. ' +
+        'Allow Vechelon to run in the background so your position keeps updating on the ride.',
+      [
+        { text: 'Not now', style: 'cancel', onPress: () => resolve('not_now') },
+        { text: 'Allow', onPress: () => resolve('allow') },
+      ],
+      { cancelable: true, onDismiss: () => resolve('not_now') },
+    );
+  });
+}
 
+function showExemptionConfirmed(): void {
+  Alert.alert('Battery setting: Unrestricted', 'Vechelon can keep sending your location with the screen locked.');
+}
+
+function showExemptionStillOptimised(): void {
+  const { steps } = getOemBatteryInstructions();
   Alert.alert(
-    `Keep Vechelon running on ${manufacturer}`,
-    `${manufacturer} may close Vechelon in the background to save power, which stops ` +
-      `your location sharing. This reduces — but can't fully eliminate — that risk:\n\n${steps}`,
+    'Still set to Optimised',
+    `Your location may stop updating when your phone is locked. To change it yourself:\n\n${steps}`,
     [
-      { text: 'Done', onPress: markSeen },
-      {
-        text: 'Open settings',
-        onPress: () => {
-          markSeen();
-          void openIgnoreBatteryOptimisationSettings();
-        },
-      },
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Open settings', onPress: () => { void Linking.openSettings().catch(() => {}); } },
     ],
   );
-  return true;
+}
+
+// Run at EVERY ride start. Silent when the setting is already Unrestricted or cannot be read.
+// Advisory and non-blocking (R3-49): callers do not await this before joining or tracking.
+export async function checkBatteryExemptionOnRideStart(): Promise<ExemptionOutcome> {
+  return runBatteryExemptionCheck({
+    os: Platform.OS,
+    readExempt: readBatteryExempt,
+    showWarning: showExemptionWarning,
+    requestExemption: requestBatteryExemption,
+    showConfirmed: showExemptionConfirmed,
+    showStillOptimised: showExemptionStillOptimised,
+  });
 }
 
 // --- Active-ride wakelock ---------------------------------------------------------

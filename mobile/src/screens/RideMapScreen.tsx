@@ -24,7 +24,7 @@ import { makeRideMux } from '../lib/rideMux';
 import { useResume } from '../hooks/useResume';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import {
-  promptOemExclusionOnFirstJoin,
+  checkBatteryExemptionOnRideStart,
   promptIfBatterySaverOn,
   watchBatterySaverOnScreenLock,
   acquireRideWakelock,
@@ -420,8 +420,19 @@ const RideMapScreen: React.FC = () => {
     // not reactively at screen-lock. One-time OEM battery-exclusion + a Battery-Saver
     // check (only alerts if it's actually on). Android-only no-ops elsewhere; both
     // advisory, never blocking.
-    void promptOemExclusionOnFirstJoin(myRiderId);
-    void promptIfBatterySaverOn('join');
+    // W318: the battery setting is READ at every ride start. Silent when already Unrestricted;
+    // otherwise a warning with Android's one-tap Allow, and the setting is read back after.
+    // The Battery Saver check follows it so the two advisories never stack. Neither is awaited:
+    // advisory only, never a precondition for the join or the engine (R3-49).
+    const rideIdAtCheck = rideId;
+    void checkBatteryExemptionOnRideStart()
+      .then((outcome) => {
+        void logMeasurement({ rideId: rideIdAtCheck, kind: 'app_state_change', payload: { event: 'battery_exemption_check', outcome } });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        void promptIfBatterySaverOn('join');
+      });
     void acquireRideWakelock();
     setBackgroundReady(bg === 'granted');
     setConsentStepDone(true);

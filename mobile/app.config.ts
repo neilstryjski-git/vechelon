@@ -169,7 +169,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     // D101 — Android 13+ runtime permission for the tracking notification. Additive
     // under CNG: library-declared permissions (location, FGS, activity recognition)
     // are merged in as before. Requested at ride join in RideMapScreen.
-    permissions: [...(config.android?.permissions ?? []), 'android.permission.POST_NOTIFICATIONS'],
+    // W318 — REQUEST_IGNORE_BATTERY_OPTIMIZATIONS lets the app show Android's one-tap dialog
+    // for the battery exemption. Play allows the direct request where Doze / App Standby break
+    // the core function; safety apps are a listed acceptable case (checked 2026-11-29).
+    permissions: [
+      ...(config.android?.permissions ?? []),
+      'android.permission.POST_NOTIFICATIONS',
+      'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+    ],
     adaptiveIcon: isProd
       ? { foregroundImage: './assets/icon.png', backgroundColor: '#1A1A1A' }
       : config.android?.adaptiveIcon,

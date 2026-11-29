@@ -2316,3 +2316,32 @@ latest-wins lane).
   stand-in. They wait for the engine's first fix, as before.
 
 Tests: 15 in `tests/joinPosition.test.mjs`. Unit suite 312 pass.
+
+## 2026-11-29 — W318: battery setting checked at every ride start, with Android's one-tap Allow
+
+Raised by the Senior PM: an aware user had seen the old prompt and believed the setting was done;
+the phone was on Optimised (and went 48 minutes without delivering, D105).
+
+- STEP ONE, Play policy, done before code. Android's "Optimize for Doze and App Standby" page:
+  the direct request (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) is prohibited "unless the
+  core function of the app is adversely affected"; its acceptable-use table lists "Safety app:
+  apps that keep their users and their families safe" as Acceptable. Vechelon's core function is
+  live position and Beacon on a ride, which Doze's network suspension breaks. Judged to qualify;
+  Google's reviewers make the final call, so this is a risk to watch at the next submission.
+- `lib/batteryExemption.ts` (new, pure, 10 tests): read the setting; silent when exempt or
+  unreadable; otherwise warn, open the one-tap dialog, READ THE SETTING BACK, then confirm or say
+  plainly that it is unchanged.
+- `lib/batteryGuards.ts`: `checkBatteryExemptionOnRideStart` replaces
+  `promptOemExclusionOnFirstJoin` (removed, with its once-per-rider flag). Setting read through
+  expo-battery; dialog through expo-intent-launcher with the app's package. If the dialog cannot
+  open, the manual steps and the app's settings page are offered.
+- `RideMapScreen.tsx`: called at every ride start, not awaited (R3-49). The Battery Saver check
+  now follows it so the two never stack. Outcome logged as `battery_exemption_check`.
+- `app.config.ts`: declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`. NEW MANIFEST PERMISSION: needs
+  a new build.
+- Wording is PROPOSED in the copy list (section W318) and must be approved before merge.
+- One-tap audit of the other start-up requests: location while using the app and notifications
+  already use Android's one-tap dialogs. Background location ("Allow all the time") has no
+  one-tap dialog on Android 11+, and Battery Saver has none; neither can be made one-tap.
+
+Tests: unit suite 322 pass; tsc clean apart from the two known deepLinkAuth errors. Not built.
