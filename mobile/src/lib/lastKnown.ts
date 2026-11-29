@@ -20,8 +20,9 @@
 
 import { supabase } from './supabase';
 import { logMeasurement } from './measure';
+import { bounded } from './sendBound';
 
-export type LastKnownTrigger = 'stop' | 'throttle' | 'beacon' | 'headless';
+export type LastKnownTrigger = 'stop' | 'throttle' | 'beacon' | 'headless' | 'join';
 
 // A4 CADENCE BOUND — declared HERE and nowhere else (W283, Ledger A4 / §14 item 21).
 // How often EVERY device overwrites its last-known position while actively riding (W266). The
@@ -56,17 +57,29 @@ export async function persistMyParticipantPatch(
 ): Promise<boolean> {
   let err: string | null = null;
   try {
-    const { data } = await supabase.auth.getSession();
-    const uid = data.session?.user?.id;
-    if (!uid) return false;
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
-      const { error } = await supabase
-        .from('ride_participants')
-        .update(patch)
-        .eq('ride_id', rideId)
-        .eq('account_id', uid);
-      err = error?.message ?? null;
-      if (!error) break;
+    // D105: bounded, both the session read (an expired token refreshes over the network) and the
+    // write. A request the network never answers used to wait indefinitely; now it reports
+    // 'timeout' and the next throttle tick writes a fresher position anyway.
+    const session = await bounded(() => supabase.auth.getSession());
+    if (session.kind !== 'done') {
+      err = session.kind === 'timeout' ? 'timeout (session)' : 'exception (session)';
+    } else {
+      const uid = session.value.data.session?.user?.id;
+      if (!uid) return false;
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        const r = await bounded((signal) =>
+          Promise.resolve(
+            supabase
+              .from('ride_participants')
+              .update(patch)
+              .eq('ride_id', rideId)
+              .eq('account_id', uid)
+              .abortSignal(signal),
+          ),
+        );
+        err = r.kind === 'done' ? (r.value.error?.message ?? null) : r.kind;
+        if (!err) break;
+      }
     }
   } catch (e) {
     err = e instanceof Error ? e.message : String(e);
@@ -92,4 +105,52 @@ export async function persistLastKnown(
     { last_lat: lat, last_long: lng, last_ping: new Date(ts).toISOString(), ...extra },
     trigger,
   );
+}
+
+// D104 — the stand-in position at join. Writes MY last-known ONLY when the row has none or an
+// older one: the engine's own writes (or another of my devices) must never be moved BACK in time
+// by a quick fix that was taken earlier. One conditional UPDATE, no read first. Bounded like every
+// other self-write (D105). Returns whether a row was actually changed. Never throws.
+export async function persistJoinPosition(rideId: string, lat: number, lng: number, ts: number): Promise<boolean> {
+  let err: string | null = null;
+  let wrote = false;
+  try {
+    const session = await bounded(() => supabase.auth.getSession());
+    if (session.kind !== 'done') {
+      err = session.kind === 'timeout' ? 'timeout (session)' : 'exception (session)';
+    } else {
+      const uid = session.value.data.session?.user?.id;
+      if (!uid) return false;
+      const iso = new Date(ts).toISOString();
+      const r = await bounded((signal) =>
+        Promise.resolve(
+          supabase
+            .from('ride_participants')
+            .update({ last_lat: lat, last_long: lng, last_ping: iso })
+            .eq('ride_id', rideId)
+            .eq('account_id', uid)
+            // Review r1: never onto a row that carries a departure mark. A Leave that lands
+            // while this write is in flight nulls last_ping, which the next line would match.
+            .is('departed_at', null)
+            .or(`last_ping.is.null,last_ping.lt.${iso}`)
+            .select('account_id')
+            .abortSignal(signal),
+        ),
+      );
+      if (r.kind === 'done') {
+        err = r.value.error?.message ?? null;
+        wrote = !err && Array.isArray(r.value.data) && r.value.data.length > 0;
+      } else {
+        err = r.kind;
+      }
+    }
+  } catch (e) {
+    err = e instanceof Error ? e.message : String(e);
+  }
+  void logMeasurement({
+    rideId,
+    kind: 'last_position_write',
+    payload: { ok: !err, trigger: 'join', wrote, fields: ['last_lat', 'last_long', 'last_ping'], ...(err ? { err } : {}) },
+  });
+  return wrote;
 }

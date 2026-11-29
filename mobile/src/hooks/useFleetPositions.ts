@@ -7,7 +7,8 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { logMeasurement } from '../lib/measure';
 import { makeTrailingDebounce } from '../lib/trailingDebounce';
-import { sendSleepingPing, restBroadcast } from '../lib/backgroundLocation';
+import { sendSleepingPing, sendPositionLatest } from '../lib/backgroundLocation';
+import { bounded, isOutOfOrderPing } from '../lib/sendBound';
 import { startBgGeo, stopBgGeo, nudgeBgGeo, isEngineSessionActive } from '../lib/bgGeo';
 // W285: the self-health clocks read these engine signals from a module-level store, so the engine
 // effect below feeds it from its callbacks WITHOUT any dep change (D91).
@@ -21,7 +22,14 @@ import {
   resetSelfHealthSignals,
 } from '../lib/selfHealthSignals';
 import { setActiveRide } from '../lib/activeRide';
-import { persistLastKnown, LAST_KNOWN_WRITE_INTERVAL_MS } from '../lib/lastKnown';
+import { persistLastKnown, persistJoinPosition, LAST_KNOWN_WRITE_INTERVAL_MS } from '../lib/lastKnown';
+import {
+  runJoinStandIn,
+  JOIN_FIX_MAX_AGE_MS,
+  JOIN_FIX_TIMEOUT_MS,
+  JOIN_READY_WAIT_MS,
+  type JoinFixCandidate,
+} from '../lib/joinPosition';
 import { recordCounter, fullCaptureEvent, loadOperatorConfig } from '../lib/telemetry';
 import type { RideChannelStatus } from './useRideChannel';
 import { haversineDistanceM, LatLng } from '../lib/geo';
@@ -240,6 +248,9 @@ export function useFleetPositions(
   // D103: true once the roster has been read successfully (useRideRoster.rosterLoaded). Until
   // then a stored position without a name is "roster not here yet", not a stale roster.
   rosterLoaded = true,
+  // D104: true once this open's join has settled AND this rider has been through the first-ride
+  // consent step. The join-time stand-in position waits for it; the engine does not.
+  joinReady = false,
 ): {
   fleet: FleetParticipant[];
   myCoords: LatLng | null;
@@ -258,6 +269,8 @@ export function useFleetPositions(
   // the subscription (which would reset pings) when these props change.
   const rideIdRef = useRef(rideId);
   // D103: the roster refetch (useRideRoster.refetchRoster) for the stable callbacks below.
+  const joinReadyRef = useRef(joinReady); // D104: read by the stand-in without restarting the engine effect
+  joinReadyRef.current = joinReady;
   const onUnknownRiderRef = useRef(onUnknownRider);
   onUnknownRiderRef.current = onUnknownRider;
   rideIdRef.current = rideId;
@@ -469,7 +482,12 @@ export function useFleetPositions(
       // W293: the ONE place a wire state string enters the app — legacy 'dormant' → 'sleeping'.
       const p: PositionPayload = { ...raw, state: normaliseReportedState(raw.state) };
       const receivedAtMs = Date.now();
-      setPings((prev) => ({ ...prev, [p.riderId]: { ...p, receivedAtMs } }));
+      // D105: a position OLDER than the one already held for this rider is not applied (a burst
+      // released after a silence arrives out of order, and a sender on an older build still
+      // replays). It still counted as channel activity above, and it is still measured below.
+      setPings((prev) =>
+        isOutOfOrderPing(prev[p.riderId], p.ts, receivedAtMs) ? prev : { ...prev, [p.riderId]: { ...p, receivedAtMs } },
+      );
 
       // W180 PoC validation — broadcast fan-out latency. The payload's `ts` is the
       // sender's send time (device clock); receivedAtMs is ours. The delta is the
@@ -636,12 +654,23 @@ export function useFleetPositions(
       // result (no longer fire-and-forget) so a silent failure can never hide again and the
       // validation walk can confirm the write landed.
       const run: Promise<void> = Promise.resolve(inFlightBreadcrumbWrites.get(rideId))
+        // D105: bounded. These writes are chained one behind the other, so a single request the
+        // network never answered used to hold back every later route write for the ride.
         .then(() =>
-          supabase
-            .from('rail3_breadcrumb')
-            .upsert({ ride_id: rideId, path, updated_at: new Date().toISOString() }, { onConflict: 'ride_id' }),
+          bounded((signal) =>
+            Promise.resolve(
+              supabase
+                .from('rail3_breadcrumb')
+                .upsert({ ride_id: rideId, path, updated_at: new Date().toISOString() }, { onConflict: 'ride_id' })
+                .abortSignal(signal),
+            ),
+          ),
         )
-        .then(({ error }) => {
+        .then((r) => {
+          const error =
+            r.kind === 'done' ? r.value.error : { message: r.kind === 'timeout' ? 'timeout' : 'exception' };
+          // A route write that did not land must be retried by the next throttle tick.
+          if (error) dirty = true;
           void logMeasurement({
             rideId,
             kind: 'breadcrumb_upsert',
@@ -668,7 +697,67 @@ export function useFleetPositions(
     // W284: operator config (full-capture flag + slate 4 clocks) loaded once per ride open and
     // cached; offline keeps the previous cache. Counters never depend on it.
     void loadOperatorConfig();
+    // D104: a stand-in position at join. Until the engine's first fix (slow indoors: 1 min 52 s on
+    // the 2026-11-28 walk-test set-up) this rider is in everyone's roster and on nobody's map. The
+    // phone usually already has a recent position, so use it ONCE: store it as my last-known (for
+    // phones that are locked and will read it on unlock) and send it as one 'stopped' position
+    // (for phones that are awake). Same recipients as any position of mine; it runs inside this
+    // effect, so only after the same consent that starts the engine. Skipped the moment the
+    // engine has produced a fix, and replaced by that fix as soon as it comes.
+    let engineHasFix = false;
+    let joinFixCancelled = false;
+    void (async () => {
+      const toCandidate = (pos: Location.LocationObject | null): JoinFixCandidate | null =>
+        pos
+          ? {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              timestampMs: pos.timestamp,
+              accuracyM: typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : null,
+            }
+          : null;
+      const result = await runJoinStandIn({
+        // Review r1: wait for the join row and the consent step. Polled (a ref, so the engine
+        // effect is not restarted by it); this runs with the map open, where timers work.
+        waitReady: async () => {
+          const deadline = Date.now() + JOIN_READY_WAIT_MS;
+          while (!joinReadyRef.current && Date.now() < deadline && !joinFixCancelled && !engineHasFix) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          return joinReadyRef.current;
+        },
+        engineHasFix: () => engineHasFix,
+        cancelled: () => joinFixCancelled,
+        lastKnown: async () => {
+          const r = await bounded(() => Location.getLastKnownPositionAsync({ maxAge: JOIN_FIX_MAX_AGE_MS }), 3000);
+          return r.kind === 'done' ? toCandidate(r.value) : null;
+        },
+        quickFix: async () => {
+          const r = await bounded(
+            () =>
+              Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.Balanced,
+                // Review r1: never raise the system "improve location accuracy" dialog from here.
+                mayShowUserSettingsDialog: false,
+              }),
+            JOIN_FIX_TIMEOUT_MS,
+          );
+          return r.kind === 'done' ? toCandidate(r.value) : null;
+        },
+        persist: (fix, ts) => persistJoinPosition(rideId, fix.lat, fix.lng, ts),
+        send: (fix, ts) =>
+          sendPositionLatest(rideId, { riderId: myRiderId, state: 'stopped', lat: fix.lat, lng: fix.lng, ts }),
+        now: () => Date.now(),
+      }).catch(() => ({ outcome: 'no_fix' as const, source: 'none' as const })); // never throw into the engine start
+      // Outcome only, never coordinates (Pillar II §2).
+      void logMeasurement({
+        rideId,
+        kind: 'app_state_change',
+        payload: { event: 'join_position', outcome: result.outcome, source: result.source },
+      });
+    })();
     void startBgGeo((fix) => {
+      engineHasFix = true; // D104: the stand-in is never sent after a real fix
       noteFix(fix.ts, fix.isMoving); // W285 (covers the heartbeat re-engage synthetic fix too)
       const coords = { lat: fix.lat, lng: fix.lng };
       setMyCoords(coords);
@@ -678,7 +767,9 @@ export function useFleetPositions(
 
       // Single-point broadcast — live position for the fleet marker and the live breadcrumb
       // tip. No trail in the payload; the route lives in the table.
-      void restBroadcast(rideId, { riderId: myRiderId, state, lat: coords.lat, lng: coords.lng, ts: fix.ts });
+      // D105: latest-wins. A fix taken while a send is still waiting replaces the one queued
+      // behind it, so a stalled network never becomes a replay burst.
+      sendPositionLatest(rideId, { riderId: myRiderId, state, lat: coords.lat, lng: coords.lng, ts: fix.ts });
       void logMeasurement({ rideId, kind: 'gps_ping', payload: { src: 'tsbg', state } });
 
       // W266: refresh MY last-known on a throttle so the fleet has a FRESH fallback the instant
@@ -731,7 +822,7 @@ export function useFleetPositions(
       const coords = motionFix ? { lat: motionFix.lat, lng: motionFix.lng } : myCoordsRef.current;
       if (!coords) return;
       const ts = motionFix?.ts ?? Date.now();
-      void restBroadcast(rideId, { riderId: myRiderId, state: 'stopped', lat: coords.lat, lng: coords.lng, ts });
+      sendPositionLatest(rideId, { riderId: myRiderId, state: 'stopped', lat: coords.lat, lng: coords.lng, ts }); // D105: same ordered lane as every position
       // Persist last-known via the shared helper (scopes to my row; see persistLastKnown). Reset
       // the throttle so onLocation's periodic write doesn't immediately re-fire after this one.
       lastLastKnownMs = Date.now();
@@ -786,6 +877,7 @@ export function useFleetPositions(
     // unified resume-nudge in onResume above, which re-asserts the engine on every unlock
     // regardless of cause (Saver, OEM-suspend, warm-up strand).
     return () => {
+      joinFixCancelled = true; // D104: a stand-in still being looked up must not be sent after leave
       cancelled = true; // W290: a late seed result must not land on the next session's state
       // W290 (review r1): persist the throttled tail — Leave Ride must not lose up to 60 s of the
       // leader's route, and a remount's seed waits for this write (serialised per ride above).

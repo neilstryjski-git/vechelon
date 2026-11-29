@@ -73,6 +73,12 @@ export type MeasureKind =
   // "recovery fired but no markers appeared" had no recorded cause.
   | 'channel_status'
   | 'fetch_result'
+  // D105 (reclaims the parked D76 instrument) — the SEND-side outcome of every restBroadcast call:
+  // 'ok' | 'partial' | 'http_error' | 'timeout' | 'exception' | 'no_token' | 'refused_identity',
+  // with the event name, topic count, first failing HTTP status, the stage ('session') when the
+  // token read itself stalled, and `dropped` = fixes skipped while a send was waiting. `value` is
+  // elapsed ms. gps_ping says a fix was TAKEN; this says whether it LANDED. No coordinates.
+  | 'broadcast_send'
   // D86 — the battery-saver recovery nudge fired: Saver was turned OFF mid-ride, so the engine
   // was forced to re-engage the motion detection that Saver-at-start left stationary (motion detection idle). Lets the
   // field session confirm the fix engaged and correlate it with pings resuming.

@@ -102,6 +102,9 @@ const RideMapScreen: React.FC = () => {
   // channel waits for it: subscribing first would be refused and only recover on the retry.
   // Settled = the join attempt finished (either way) or 5 s passed; never a permanent gate.
   const [joinSettled, setJoinSettled] = useState(false);
+  // D104 (review r1): true once THIS rider has been through the first-ride consent step on this
+  // open (handleExplainerDismiss ran to the end). The OS grant alone is per device, not per rider.
+  const [consentStepDone, setConsentStepDone] = useState(false);
   // W193 r2: the first-open mark is what admits this device to the ride's channels and beacon
   // rows. Its write at open is best-effort, so it is repeated on every resume (it only ever
   // fills an empty mark): one failed write must not keep a rider or leader out all ride.
@@ -176,6 +179,7 @@ const RideMapScreen: React.FC = () => {
     refetchRoster,
     backgroundReady,
     rosterLoaded,
+    joinSettled && consentStepDone, // D104: the join-time stand-in waits for both
   );
 
   // useBeacons reads coords on trigger (lat/long audit snapshot) via a ref so
@@ -420,6 +424,7 @@ const RideMapScreen: React.FC = () => {
     void promptIfBatterySaverOn('join');
     void acquireRideWakelock();
     setBackgroundReady(bg === 'granted');
+    setConsentStepDone(true);
   }, [myRiderId, rideId]);
 
   // Derive backgroundReady from the OS permission as GROUND TRUTH — on mount AND

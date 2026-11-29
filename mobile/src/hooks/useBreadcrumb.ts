@@ -19,6 +19,7 @@ import {
 import type { BreadcrumbLiveness, TrailPath } from '../lib/breadcrumbSegments';
 import { mergeDepartedMarks, pingBeatsDeparture } from '../lib/fleetCompose';
 import type { DepartedMark } from '../lib/fleetCompose';
+import { isOutOfOrderPing } from '../lib/sendBound';
 import { DEFAULT_THRESHOLDS } from '../state/riderState';
 import type { StateThresholds } from '../state/riderState';
 import { logFetchResult, logResumeSignal } from '../lib/lifecycle';
@@ -97,6 +98,8 @@ export function useBreadcrumb(
   const departedRef = useRef<DepartedMark | null>(null);
   const [departedAtMs, setDepartedAtMs] = useState<number | null>(null);
   const lastLeaderPingAtRef = useRef<number | null>(null);
+  // D105: the sender-clock time of the last leader position drawn, and when it arrived here.
+  const lastLeaderTipRef = useRef<{ ts: number; receivedAtMs: number } | null>(null);
   const [lastLeaderPingAt, setLastLeaderPingAt] = useState<number | null>(null);
   const thresholdsRef = useRef(thresholds);
   thresholdsRef.current = thresholds;
@@ -112,6 +115,7 @@ export function useBreadcrumb(
     departedRef.current = null;
     setDepartedAtMs(null);
     lastLeaderPingAtRef.current = null;
+    lastLeaderTipRef.current = null;
     setLastLeaderPingAt(null);
   }, [rideId]);
 
@@ -259,6 +263,14 @@ export function useBreadcrumb(
       const mark = departedRef.current;
       if (mark && !pingBeatsDeparture(ts, mark)) return;
       const now = Date.now();
+      // D105: the line is drawn in the order points ARRIVE, so a position older than the last one
+      // drawn (a burst released after a silence, out of order) must not extend it: that is what
+      // made the route zig-zag on the 2026-11-28 walk test. The stored route stays the authority.
+      // No time window here (review r1): the line must NEVER take a point older than its tip. The
+      // marker keeps a window so a second device or a corrected clock is not shut out; the line
+      // has the stored route to fall back on.
+      if (isOutOfOrderPing(lastLeaderTipRef.current, p.ts, now, Number.POSITIVE_INFINITY)) return;
+      lastLeaderTipRef.current = { ts, receivedAtMs: now };
       let next = trailRef.current;
       if (mark) {
         // The Captain is BACK (R3-72 / C1): resume into the SAME breadcrumb, behind a local break so
