@@ -22,6 +22,7 @@ import { isEngineSessionActive } from '../lib/bgGeo';
 import { logResumeSignal } from '../lib/lifecycle';
 import { useResume } from './useResume';
 import type { ResumeSource } from '../lib/resumeDetector';
+import { isBatteryExemptionFlowActive } from '../lib/batteryGuards';
 
 // Re-derive without inbound data (a dead engine sends nothing — that is the point). Cheap: store
 // read + arithmetic; React state only changes when the verdict does.
@@ -145,6 +146,7 @@ export function useSelfHealth(rideId: string | null): {
     if (source === 'stale') return;
     if (AppState.currentState !== 'active') return;
     if (promptOpenRef.current) return;
+    if (isBatteryExemptionFlowActive()) return; // W318: never over the battery check's own messages
     if (!isSelfHealthPromptActiveNow()) return;
     promptOpenRef.current = true;
     showSelfHealthPrompt(() => {
