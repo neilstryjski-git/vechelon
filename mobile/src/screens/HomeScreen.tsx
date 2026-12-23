@@ -25,6 +25,8 @@ import {
   setTrackingPingEnabled,
 } from '../lib/trackingPing';
 import { sendDiagnosticLog } from '../lib/diagnostics';
+import { setWiuStopDetectionOff } from '../lib/bgGeo';
+import { WIU_TEST, isStopDetectionOff, loadStopDetectionOff } from '../lib/wiuTestFlag';
 import { checkAndApplyUpdate } from '../lib/otaUpdate';
 import { versionLabel } from '../lib/version';
 import AdHocCreator from '../components/AdHocCreator';
@@ -64,6 +66,16 @@ const HomeScreen: React.FC = () => {
   // W231: opt-in audible tracking-ping toggle (closed-test field-QA aid). Off by
   // default; hydrate from storage on mount. Source of truth lives in trackingPing.ts.
   const [pingOn, setPingOn] = useState(false);
+  // W320 TEST-ONLY: leg-3 stop-detection toggle; inert (and never rendered) outside the test build.
+  const [wiuStopOff, setWiuStopOff] = useState(false);
+  useEffect(() => {
+    if (!WIU_TEST) return;
+    void loadStopDetectionOff().then(() => setWiuStopOff(isStopDetectionOff()));
+  }, []);
+  const onToggleWiuStop = useCallback((next: boolean) => {
+    setWiuStopOff(next);
+    void setWiuStopDetectionOff(next);
+  }, []);
   // W300: Play-required in-app account deletion.
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -181,6 +193,24 @@ const HomeScreen: React.FC = () => {
           accessibilityLabel="Audible tracking ping"
         />
       </View>
+
+      {/* W320 TEST-ONLY (Ledger §6 wTBD3): rendered only in the `wiu-test` build. Names the build
+          for what it is and carries the leg-3 toggle. Not rider-facing copy. */}
+      {WIU_TEST && (
+        <View style={styles.settingRow}>
+          <View style={styles.settingText}>
+            <Text style={styles.settingLabel}>TEST BUILD: stop detection off</Text>
+            <Text style={styles.settingSub}>W320 "While using the app" test. On for leg 3 only.</Text>
+          </View>
+          <Switch
+            value={wiuStopOff}
+            onValueChange={onToggleWiuStop}
+            trackColor={{ true: theme.primaryColor, false: '#3A3A3E' }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Test build: stop detection off"
+          />
+        </View>
+      )}
 
       {/* W232: pull the TS on-device diagnostic log (coords + per-fix accuracy) for the
           accuracy harness. Manual emailLog — never a server upload. Closed-test only. */}

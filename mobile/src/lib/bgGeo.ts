@@ -7,6 +7,8 @@ import { createFirstFixTracker, withTimeout, type EngineFirstFixInfo } from './e
 import { haversineDistanceM } from './geo';
 import { sweepBounded } from './sendBound';
 import { loadTrackingPingFlag, playTrackingPing } from './trackingPing';
+import { engineAuthConfig } from './wiuTest';
+import { WIU_TEST, isStopDetectionOff, loadStopDetectionOff, persistStopDetectionOff } from './wiuTestFlag';
 import { readPersistedActiveRide, clearPersistedActiveRide } from './activeRide';
 import { supabase } from './supabase';
 import { fetchRideStatus } from './rideStatus';
@@ -447,6 +449,8 @@ export async function startBgGeo(
       foregroundService: true,
       showsBackgroundLocationIndicator: true,
       locationAuthorizationRequest: 'Always',
+      // W320 TEST-ONLY (Ledger §6 wTBD3): {} in every build but the `wiu-test` profile.
+      ...engineAuthConfig(WIU_TEST),
       backgroundPermissionRationale: {
         title: 'Keep sharing your position while pocketed?',
         message:
@@ -483,6 +487,9 @@ export async function startBgGeo(
   // start() resolves. The read was started above and is bounded: null = unreadable, never a
   // blocked start.
   const saverOn = await saverRead;
+  // W320 TEST-ONLY: apply the leg-3 stop-detection toggle before start(), on cold and warm starts
+  // alike, then read the engine's own view back so the sink records what the SDK actually holds.
+  const wiuDetail = WIU_TEST ? await applyWiuTestConfig(BG) : null;
   firstFixTracker.begin({ startTs: Date.now(), coldStart, saverOn });
   await BG.start();
   firstFixTracker.markStarted(Date.now());
@@ -493,7 +500,7 @@ export async function startBgGeo(
   reportEngineEvent({
     kind: 'engine_started',
     reason: 'start_resolved',
-    detail: { cold_start: coldStart, saver_on: saverOn },
+    detail: { cold_start: coldStart, saver_on: saverOn, ...(wiuDetail ?? {}) },
   });
   // D90 — FORCE the moving state at ride join. Per Transistorsoft's Philosophy of Operation,
   // start() leaves the engine STATIONARY with location-services OFF; it only begins tracking once
@@ -513,6 +520,47 @@ export async function startBgGeo(
     await BG.changePace(true);
   } catch (e) {
     console.warn('[Rail3][bgGeo] changePace(true) on start failed', e);
+  }
+}
+
+// W320 TEST-ONLY (Ledger §6 wTBD3). Never called unless WIU_TEST. Sets stop detection from the
+// persisted leg-3 toggle and returns what the engine reports, for the engine_started row: the
+// Decision Brief needs the stop timeout and stop-detection state the SDK really ran with, not
+// what we asked for. Never throws into start().
+async function applyWiuTestConfig(BG: typeof BackgroundGeolocationType): Promise<Record<string, unknown>> {
+  const want = await loadStopDetectionOff();
+  const detail: Record<string, unknown> = { wiu_test: true, stop_detection_off_wanted: want };
+  try {
+    await BG.setConfig({ disableStopDetection: want } as unknown as Parameters<typeof BG.setConfig>[0]);
+  } catch (e) {
+    detail.set_config_error = String(e).slice(0, 120);
+  }
+  try {
+    const st = (await BG.getState()) as unknown as Record<string, unknown>;
+    const geo = (st.geolocation ?? {}) as Record<string, unknown>;
+    const auth = (st.authorization ?? {}) as Record<string, unknown>;
+    detail.sdk_stop_detection_off = st.disableStopDetection ?? geo.disableStopDetection ?? null;
+    detail.sdk_stop_timeout_min = st.stopTimeout ?? geo.stopTimeout ?? null;
+    detail.sdk_auth_request = st.locationAuthorizationRequest ?? geo.locationAuthorizationRequest ?? auth.locationAuthorizationRequest ?? null;
+  } catch (e) {
+    detail.get_state_error = String(e).slice(0, 120);
+  }
+  return detail;
+}
+
+// W320 TEST-ONLY: the Home toggle for leg 3. Persists, and if the engine is already configured
+// applies it at once; turning stop detection OFF also forces the moving state so the change takes
+// hold mid-ride. No-op outside the test build.
+export async function setWiuStopDetectionOff(next: boolean): Promise<void> {
+  if (!WIU_TEST) return;
+  await persistStopDetectionOff(next);
+  if (!configured) return;
+  const BG = getBgGeo();
+  try {
+    await BG.setConfig({ disableStopDetection: next } as unknown as Parameters<typeof BG.setConfig>[0]);
+    if (next && engineRunning) await BG.changePace(true);
+  } catch (e) {
+    console.warn('[Rail3][bgGeo] W320 stop-detection toggle failed', e);
   }
 }
 

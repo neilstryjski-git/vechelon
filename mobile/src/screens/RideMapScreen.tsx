@@ -47,6 +47,8 @@ import { deriveRenderState } from '../state/riderState';
 import { initialBearingDeg, regionContains } from '../lib/geo';
 import { logMeasurement } from '../lib/measure';
 import { ensureNotificationPermission } from '../lib/notificationPermission';
+import { trackingReady as computeTrackingReady } from '../lib/wiuTest';
+import { WIU_TEST } from '../lib/wiuTestFlag';
 import RiderMarker from '../components/RiderMarker';
 import SelfHealthBadge from '../components/SelfHealthBadge';
 import { useSelfHealth, isSelfHealthPromptActiveNow } from '../hooks/useSelfHealth';
@@ -152,6 +154,17 @@ const RideMapScreen: React.FC = () => {
   const { roster, refetchRoster, rosterLoaded } = useRideRoster(joinSettled ? rideId : null);
   // D63: enabled only after the W176 explainer flow grants BACKGROUND location.
   const [backgroundReady, setBackgroundReady] = useState(false);
+  // W320 TEST-ONLY (Ledger §6 wTBD3). `foregroundReady` is only ever set in the `wiu-test` build;
+  // everywhere else it stays false and `trackingReady` IS `backgroundReady`, unchanged. It is
+  // derived once and used at every site that gates on tracking, because the ground-truth effect
+  // below resets backgroundReady on each return to the app: widening only the join-time set would
+  // tear the engine down on the first unlock.
+  const [foregroundReady, setForegroundReady] = useState(false);
+  const trackingReady = computeTrackingReady({
+    backgroundGranted: backgroundReady,
+    foregroundGranted: foregroundReady,
+    wiuTest: WIU_TEST,
+  });
   // W302: prominent-disclosure consent gate ahead of the background-location request.
   const [disclosureVisible, setDisclosureVisible] = useState(false);
   // 'aborted' = superseded by a newer request or the screen unmounted: the caller
@@ -177,7 +190,7 @@ const RideMapScreen: React.FC = () => {
     channel,
     status,
     refetchRoster,
-    backgroundReady,
+    trackingReady,
     rosterLoaded,
     joinSettled && consentStepDone, // D104: the join-time stand-in waits for both
   );
@@ -399,7 +412,15 @@ const RideMapScreen: React.FC = () => {
     }
     // PoC/staging instrumentation: capture the actual grant result so the sink shows
     // — per device/OS — whether riders are reaching "Allow all the time" at all.
-    void logMeasurement({ rideId, kind: 'ux_explainer_shown', payload: { fg, bg, consented, notif } });
+    // W320 TEST-ONLY: the physical-activity permission bears on stop detection (legs 2 and 3,
+    // finding F-27), so the test build records its state alongside the real location grants.
+    const wiuExtra = WIU_TEST
+      ? {
+          wiu_test: true,
+          activity: await PermissionsAndroid.check('android.permission.ACTIVITY_RECOGNITION' as Parameters<typeof PermissionsAndroid.check>[0]).catch(() => null),
+        }
+      : {};
+    void logMeasurement({ rideId, kind: 'ux_explainer_shown', payload: { fg, bg, consented, notif, ...wiuExtra } });
     // Android 11+ reality: requestBackgroundPermissionsAsync does NOT show an inline
     // dialog after foreground is granted — the OS only grants "Allow all the time"
     // from the app's system Settings. So a silent `denied` here is the EXPECTED first
@@ -441,6 +462,7 @@ const RideMapScreen: React.FC = () => {
       });
     void acquireRideWakelock();
     setBackgroundReady(bg === 'granted');
+    if (WIU_TEST) setForegroundReady(true); // fg is 'granted' here (early return above otherwise)
     setConsentStepDone(true);
   }, [myRiderId, rideId]);
 
@@ -456,9 +478,19 @@ const RideMapScreen: React.FC = () => {
       Location.getBackgroundPermissionsAsync()
         .then(({ status }) => setBackgroundReady(status === 'granted'))
         .catch(() => {});
+    // W320 TEST-ONLY: the same ground truth for the foreground grant, so a grant removed in
+    // Settings mid-test stops the engine exactly as a removed "Allow all the time" does.
+    const checkForeground = () =>
+      Location.getForegroundPermissionsAsync()
+        .then(({ status }) => setForegroundReady(status === 'granted'))
+        .catch(() => {});
     void check(); // initial — listener below only fires on CHANGES
+    if (WIU_TEST) void checkForeground();
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void check();
+      if (s === 'active') {
+        void check();
+        if (WIU_TEST) void checkForeground();
+      }
     });
     return () => sub.remove();
   }, []);
@@ -479,9 +511,9 @@ const RideMapScreen: React.FC = () => {
   // effect's deps stay exactly [backgroundReady] (one subscription per ride) and the Saver watcher
   // reads the right answer ~1.2 s before the debounced self-health prompt itself would fire.
   useEffect(() => {
-    if (!backgroundReady) return;
+    if (!trackingReady) return;
     return watchBatterySaverOnScreenLock({ isSelfHealthPromptActive: isSelfHealthPromptActiveNow });
-  }, [backgroundReady]);
+  }, [trackingReady]);
 
   const mapRef = useRef<RNMapView | null>(null);
   const [region, setRegion] = useState<Region>(FALLBACK_REGION);

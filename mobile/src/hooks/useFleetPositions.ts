@@ -6,6 +6,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 
 import { supabase } from '../lib/supabase';
 import { logMeasurement } from '../lib/measure';
+import { WIU_TEST, isStopDetectionOff } from '../lib/wiuTestFlag';
 import { makeTrailingDebounce } from '../lib/trailingDebounce';
 import { sendSleepingPing, sendPositionLatest } from '../lib/backgroundLocation';
 import { bounded, isOutOfOrderPing } from '../lib/sendBound';
@@ -770,7 +771,7 @@ export function useFleetPositions(
       // D105: latest-wins. A fix taken while a send is still waiting replaces the one queued
       // behind it, so a stalled network never becomes a replay burst.
       sendPositionLatest(rideId, { riderId: myRiderId, state, lat: coords.lat, lng: coords.lng, ts: fix.ts });
-      void logMeasurement({ rideId, kind: 'gps_ping', payload: { src: 'tsbg', state } });
+      void logMeasurement({ rideId, kind: 'gps_ping', payload: { src: 'tsbg', state, ...(WIU_TEST ? { wiu_test: true, is_moving: fix.isMoving, stop_detection_off: isStopDetectionOff() } : {}) } });
 
       // W266: refresh MY last-known on a throttle so the fleet has a FRESH fallback the instant
       // I stop transmitting — every device, independent of the SDK's rarely-firing stopTimeout.
@@ -915,7 +916,7 @@ export function useFleetPositions(
       void logMeasurement({
         rideId,
         kind: 'app_state_change',
-        payload: { event: 'handoff', branch: backgroundReady ? 'fgs' : 'sleeping', backgroundReady, hadCoords: !!c }, // W293: was 'dormant'
+        payload: { event: 'handoff', branch: backgroundReady ? 'fgs' : 'sleeping', backgroundReady, hadCoords: !!c, ...(WIU_TEST ? { wiu_test: true } : {}) }, // W293: was 'dormant'
       });
       if (!backgroundReady && c) {
         void sendSleepingPing({ rideId, riderId: myRiderId, lat: c.lat, lng: c.lng });

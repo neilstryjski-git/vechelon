@@ -121,7 +121,21 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   // ride map). Every OTHER profile (development/preview/trial) stays on the
   // unlicensed PoC package ca.vechelon.rail3, so existing field-test builds are
   // byte-for-byte unaffected.
-  const LICENSED_CA_VECHELON = ['production', 'validate'];
+  // W320 (Ledger §6 wTBD3): 'wiu-test' is a third licensed ca.vechelon variant, an internal APK
+  // like 'validate', carrying the TEST-ONLY "While using the app" switch. The flag may exist in
+  // that profile and no other: any other EAS profile that sees it fails the build here.
+  const WIU_TEST_PROFILE = 'wiu-test';
+  if (
+    process.env.EXPO_PUBLIC_WIU_TEST &&
+    process.env.EAS_BUILD_PROFILE &&
+    process.env.EAS_BUILD_PROFILE !== WIU_TEST_PROFILE
+  ) {
+    throw new Error(
+      `EXPO_PUBLIC_WIU_TEST is set for EAS profile "${process.env.EAS_BUILD_PROFILE}". ` +
+        `The W320 test switch is allowed only in the "${WIU_TEST_PROFILE}" profile and never ships.`,
+    );
+  }
+  const LICENSED_CA_VECHELON = ['production', 'validate', WIU_TEST_PROFILE];
   const isProd = LICENSED_CA_VECHELON.includes(process.env.EAS_BUILD_PROFILE ?? '');
 
   // RNBG plugin form: bare string = free/unlicensed (only runs in a debug build);
@@ -138,6 +152,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const profile = process.env.EAS_BUILD_PROFILE;
   const appName = profile === 'production' ? 'Vechelon'
                 : profile === 'validate'   ? 'Vechelon (Staging)'
+                : profile === WIU_TEST_PROFILE ? 'Vechelon (WIU test)'
                 : (config.name ?? 'Vechelon Rail 3');
 
   const base: ExpoConfig = {
