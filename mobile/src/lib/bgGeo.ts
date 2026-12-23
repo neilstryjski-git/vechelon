@@ -8,7 +8,7 @@ import { haversineDistanceM } from './geo';
 import { sweepBounded } from './sendBound';
 import { loadTrackingPingFlag, playTrackingPing } from './trackingPing';
 import { engineAuthConfig } from './wiuTest';
-import { WIU_TEST, isStopDetectionOff, loadStopDetectionOff, persistStopDetectionOff } from './wiuTestFlag';
+import { WIU_TEST, WIU_SDK_VERSION, loadStopDetectionOff, persistStopDetectionOff } from './wiuTestFlag';
 import { readPersistedActiveRide, clearPersistedActiveRide } from './activeRide';
 import { supabase } from './supabase';
 import { fetchRideStatus } from './rideStatus';
@@ -529,7 +529,7 @@ export async function startBgGeo(
 // what we asked for. Never throws into start().
 async function applyWiuTestConfig(BG: typeof BackgroundGeolocationType): Promise<Record<string, unknown>> {
   const want = await loadStopDetectionOff();
-  const detail: Record<string, unknown> = { wiu_test: true, stop_detection_off_wanted: want };
+  const detail: Record<string, unknown> = { wiu_test: true, stop_detection_off_wanted: want, sdk_version: WIU_SDK_VERSION };
   try {
     await BG.setConfig({ disableStopDetection: want } as unknown as Parameters<typeof BG.setConfig>[0]);
   } catch (e) {

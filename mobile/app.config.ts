@@ -171,6 +171,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     buildId: process.env.EAS_BUILD_ID ?? null,
     gitCommit: process.env.EAS_BUILD_GIT_COMMIT_HASH ?? null,
     buildProfile: process.env.EAS_BUILD_PROFILE ?? null,
+    // W320: the tracking engine version resolved in THIS build's node_modules (null if unreadable).
+    rnbgVersion: (() => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        return require('react-native-background-geolocation/package.json').version as string;
+      } catch {
+        return null;
+      }
+    })(),
   },
   android: {
     ...config.android,

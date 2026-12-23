@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { engineAuthConfig, trackingReady, wiuTestEnabled, WIU_TEST_ENV, WIU_TEST_PROFILE } from '../src/lib/wiuTest.ts';
 import { STAGING_SUPABASE_URL } from '../src/lib/reviewerAccess.ts';
 
-const on = { flag: '1', supabaseUrl: STAGING_SUPABASE_URL, buildProfile: WIU_TEST_PROFILE, stagingUrl: STAGING_SUPABASE_URL };
+const on = { flag: '1', supabaseUrl: STAGING_SUPABASE_URL, buildProfile: WIU_TEST_PROFILE, stagingUrl: STAGING_SUPABASE_URL, channel: WIU_TEST_PROFILE, isEmbedded: true };
 
-test('on only when flag, staging backend and wiu-test profile all hold', () => {
+test('on only when flag, staging backend, wiu-test profile and embedded wiu-test channel all hold', () => {
   assert.equal(wiuTestEnabled(on), true);
   assert.equal(wiuTestEnabled({ ...on, supabaseUrl: `${STAGING_SUPABASE_URL}/` }), true);
 });
@@ -23,6 +23,18 @@ test('flag present in any other profile → off (production, validate, OTA with 
   for (const buildProfile of ['production', 'validate', 'preview', 'trial', 'development', 'WIU-TEST', '', null, undefined]) {
     assert.equal(wiuTestEnabled({ ...on, buildProfile }), false, String(buildProfile));
   }
+});
+
+test('an OTA cannot carry it: wrong channel or a non-embedded bundle → off', () => {
+  for (const channel of ['production', 'validate', 'preview', '', null, undefined]) {
+    assert.equal(wiuTestEnabled({ ...on, channel }), false, String(channel));
+  }
+  for (const isEmbedded of [false, null, undefined]) {
+    assert.equal(wiuTestEnabled({ ...on, isEmbedded }), false, String(isEmbedded));
+  }
+  // The operator-error case from review r1: every publish-time value says "wiu-test", but the
+  // bundle arrived as an update on a production-channel build.
+  assert.equal(wiuTestEnabled({ ...on, channel: 'production', isEmbedded: false }), false);
 });
 
 test('flag present on a non-staging backend → off', () => {

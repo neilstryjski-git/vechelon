@@ -2373,7 +2373,7 @@ the phone's own screen; showing the warning at every ride start while the settin
 confirmed as an accepted device advisory (R3-49 names the OEM exclusion prompt). The hold on
 PR #179 is lifted. Still not built; device validation on a Samsung owed.
 
-## 2026-12-22 — W320: "While using the app" device test opened (Ledger §6 wTBD3). No app code changed
+## 2026-12-22 — W320: "While using the app" device test opened (Ledger §6 wTBD3). No app code changed in this entry; the switch is the next entry
 
 - SOURCE OF TRUTH for this session: Charter v1.2.0, Specs v1.3.0, Quality Gate v1.3.0, Ledger v1.3.0,
   each Status: COMMITTED on line 2. Read in full: Ledger §19 and §6 wTBD3; Specs §2 Background GPS,
@@ -2425,3 +2425,59 @@ PR #179 is lifted. Still not built; device validation on a Samsung owed.
    starts. Whether riders actually see that dialog, and what a denial does to stop detection, is
    not recorded anywhere here. Needs a device check on a fresh install; it bears on W320 legs 2 and 3,
    so the run sheet will record the permission's state (F-27).
+
+## 2026-12-23 — W320: the test-only "While using the app" switch (built, not on a device)
+
+- WHAT: a TEST-ONLY switch that lets the engine start on a foreground-only grant, for the wTBD3
+  device test. It is an instrument, not the Ledger §19.4 held change: none of H1–H9 is built. The
+  Senior PM approved one EAS build for it on 2026-12-22. Never ships; not for master.
+- GUARDS, all four required (`lib/wiuTest.ts`, pure; resolved in `lib/wiuTestFlag.ts`):
+  flag `EXPO_PUBLIC_WIU_TEST` is exactly `1`; backend is exactly staging; build profile is exactly
+  `wiu-test`; the bundle is the EMBEDDED one in a build whose update channel is `wiu-test`. The
+  fourth is the one an `eas update` cannot supply (review r1). `app.config.ts` also throws if the
+  flag is seen under any other EAS profile, and a test asserts `eas.json` carries the flag in the
+  `wiu-test` profile only.
+- SWITCH OFF = UNCHANGED: `trackingReady` equals `backgroundReady`; `engineAuthConfig` is `{}`;
+  no setConfig call; telemetry payloads are identical; the Home row is not rendered.
+- SWITCH ON:
+  - `RideMapScreen.tsx` derives `trackingReady` (background grant, or foreground grant) once and
+    uses it for the fleet hook and the Saver lock watcher. The foreground grant is re-read on every
+    return to the app, as the background grant already is. Widening only the join-time set would
+    have torn the engine down on the first unlock.
+  - `bgGeo.ts` asks the SDK for `WhenInUse` and silences its own "change to Always" alert.
+  - The Sleeping-on-lock ping does not fire for the test rider (the engine is running).
+- LEG 3 WITHOUT A SECOND BUILD: a Home row, "TEST BUILD: stop detection off", rendered only in the
+  test build; persisted per device; applied by `setConfig` before every engine start and at once
+  when toggled mid-ride.
+- BUILD PROFILE: new `wiu-test` in `eas.json`, a copy of `validate` (internal APK, staging, node
+  22.11.0) plus the flag. Added to the licensed ca.vechelon variants in `app.config.ts`, because the
+  engine licence is bound to that package and an unlicensed release build would not track. App
+  name "Vechelon (WIU test)". Consequence: same package as the Play install, different signature,
+  so the Play app must be uninstalled first (run sheet step 1). `production` and `validate` are
+  unchanged.
+- EVIDENCE ADDED (test build only): `engine_started` carries `wiu_test`, the stop-detection state
+  wanted and as the SDK reports it, the SDK's stop timeout and authorization request, and
+  `sdk_version` (the engine version resolved at build time, baked by `app.config.ts`);
+  `gps_ping` carries `is_moving` and `stop_detection_off`; `handoff` carries `wiu_test`;
+  `ux_explainer_shown` carries the physical-activity permission state (F-27).
+- LLD NOTE: `stopTimeout` is not set anywhere, so the vendor default of 5 minutes governs. The run
+  sheet's locked stop is 8 minutes.
+- KNOWN LIMIT OF THE INSTRUMENT: the app's own 60-second heartbeat check (D88) can push the engine
+  back to moving. The Brief must separate that (`heartbeat_check.reengaged`,
+  `engine_started.heartbeat_reassert`) from the SDK returning to moving by itself.
+- TESTS: `tests/wiuTest.test.mjs`, 10 tests. Full suite with dependencies: 337 tests, 335 pass; the
+  two failing files (`rlsIsolation`, `beaconAudit`) need a local Supabase stack and fail the same
+  way without this change. `tsc`: only the two long-standing `deepLinkAuth.ts` errors.
+- RUN SHEET: `docs/rail3/w320_run_sheet.md`.
+- NOTICED, not changed: the W231 audible-ping switch, "Send diagnostic log" and "Check for update"
+  on Home are not gated by build profile and are present in store builds today.
+
+### W320 review r1 (stride:task-reviewer: changes requested; 0 critical, 4 important, 0 minor)
+
+- IMPORTANT (security), fixed: the first three guards are all publish-time values, so an
+  `eas update` run with the flag and profile set could have enabled the switch on a store build.
+  Added the embedded-bundle and channel guard, with tests; corrected the comment that claimed
+  otherwise.
+- IMPORTANT (pattern), fixed: this entry.
+- IMPORTANT (acceptance), run sheet: committed now; delivered with the build.
+- IMPORTANT (acceptance), Decision Brief: later step, after the walk. Engine version capture added.

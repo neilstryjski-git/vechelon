@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 
 import { SUPABASE_URL } from './env';
 import { STAGING_SUPABASE_URL } from './reviewerAccess';
@@ -12,7 +13,14 @@ export const WIU_TEST = wiuTestEnabled({
   supabaseUrl: SUPABASE_URL,
   buildProfile: VERSION_INFO.buildProfile,
   stagingUrl: STAGING_SUPABASE_URL,
+  channel: VERSION_INFO.channel,
+  isEmbedded: VERSION_INFO.isEmbedded,
 });
+
+// The tracking engine's version as resolved at BUILD time (app.config.ts bakes it into extra), so
+// the Decision Brief reports the version in this build and not the lockfile's or a checkout's.
+const rawSdk: unknown = Constants.expoConfig?.extra?.rnbgVersion;
+export const WIU_SDK_VERSION: string | null = typeof rawSdk === 'string' && rawSdk ? rawSdk : null;
 
 // Leg 3 of the device test repeats leg 2 with the engine's stop detection OFF, without a second
 // build. A per-device persisted toggle (the lib/trackingPing.ts shape), shown on Home only in the
