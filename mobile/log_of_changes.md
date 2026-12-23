@@ -2372,3 +2372,56 @@ All three messages approved as proposed. Two rulings: the label is spelled "Opti
 the phone's own screen; showing the warning at every ride start while the setting is wrong is
 confirmed as an accepted device advisory (R3-49 names the OEM exclusion prompt). The hold on
 PR #179 is lifted. Still not built; device validation on a Samsung owed.
+
+## 2026-12-22 — W320: "While using the app" device test opened (Ledger §6 wTBD3). No app code changed
+
+- SOURCE OF TRUTH for this session: Charter v1.2.0, Specs v1.3.0, Quality Gate v1.3.0, Ledger v1.3.0,
+  each Status: COMMITTED on line 2. Read in full: Ledger §19 and §6 wTBD3; Specs §2 Background GPS,
+  §3 Feature 13, §5.3; Quality Gate R3-07, R3-79, R3-80, R3-81.
+- SUBSTITUTION RECORDED: **wTBD3 is W320** (Stride id 11504, board 116; also Ledger §14 item 36).
+  Recorded here and on the ticket. NOT written into the Ledger: the Pillars are read-only to the Hands
+  this session (Senior PM, 2026-12-22). For the Brain to carry into §6 at the next sync, as it did for
+  wTBD2 = W279.
+- BRANCH: `W320`, off `rail3-integration` @ fcf878a (W318 merged). Not master, not W303.
+- STATE: ticket created, not claimed. No switch built, no build spent. The engine gate is unchanged:
+  `RideMapScreen.tsx` sets `backgroundReady` only from the background-location grant;
+  `useFleetPositions.ts` starts the engine only when it is true; `bgGeo.ts` requests `'Always'`.
+- NOT TOUCHED: the four Pillars; Ledger §19.4 held text (H1–H9); Feature 13 (§14 item 37);
+  prototype round 5 (§14 item 39); production, master, the Play track.
+- FLAGGED, not absorbed:
+  1. The v1.3.0 Pillars (and Charter v1.2.0 on some branches) say COMMITTED but are untracked in git;
+     v1.2.0 is tracked only on `rail3-integration`. Same class as finding F-25.
+  2. `.stride.md` hooks are unsafe for this ticket as written: `before_doing` checks out the ticket
+     branch in the main checkout (W320 lives in a worktree), and `before_review` opens a PR against
+     `master`. The test switch must never be proposed for master.
+  3. The locked engine is `react-native-background-geolocation` 5.2.0 (package-lock); the main
+     checkout's node_modules holds 5.9.1. The Brief must report the version in the build, not either.
+
+### Ledger §19.5 — the five questions, answered from code and records (device checks named where owed)
+
+1. **Notifications.** Tracking does not depend on the notification permission in our code: the
+   request (D101, `notificationPermission.ts`) is advisory and the engine start never reads its
+   result. D101 records the device observation (Galaxy S23, Android 13+, 2026-11-10): permission
+   denied by default, notification hidden, "tracking itself still runs". Beacon alerts do not depend
+   on it either: they are in-app (map overlay + haptics, `useBeacons.ts`); the app has no push or
+   local-notification library, so nothing reaches a rider whose app is not open, with or without
+   the permission. Still owed on a current device: swipe the tracking notification away mid-ride
+   and confirm tracking continues (F-26). The W320 walk can carry that check for free.
+2. **Cause of D105.** No record of the versionCode 7 validation walk: nothing in this log after
+   2026-11-29, and D104 and D105 are both still in_progress in Stride. So the battery setting remains
+   the suspected cause, not the proven one, and no "Optimised" versus "Unrestricted" pair exists.
+3. **Location page.** Not by a settings intent: the only public one opens Vechelon's App info page
+   (`Linking.openSettings()`, used today), two taps short of Location. But on Android 11+ the
+   background-location request itself is documented to take the user to the app's Location page.
+   The app already makes that call (`requestBackgroundPermissionsAsync`) and the code comment says it
+   returned a silent `denied` in the field, which is the "attempt that did nothing". Why it did
+   nothing on the Samsung is not established. Needs a device test; not answered from code.
+4. **W318.** Wording approved by the Senior PM 2026-11-29 (commit 790ef04); PR #179 merged to
+   `rail3-integration`. It ships ahead of the setup screen (the W319 brief puts it in versionCode 8)
+   and is absorbed into the Battery row when Feature 13 is built. Its Samsung device check is owed.
+5. **Physical activity.** The app code never requests it and declares no such permission itself;
+   it comes in from the tracking library's manifest (`app.config.ts` comment). The engine relies on
+   the motion API for stop detection, and the vendor's default is to ask for it when tracking
+   starts. Whether riders actually see that dialog, and what a denial does to stop detection, is
+   not recorded anywhere here. Needs a device check on a fresh install; it bears on W320 legs 2 and 3,
+   so the run sheet will record the permission's state (F-27).
