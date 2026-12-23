@@ -7,7 +7,7 @@ import { VERSION_INFO } from './version';
 import { wiuTestEnabled } from './wiuTest';
 
 // W320 (Ledger §6 wTBD3) — the resolved test switch for THIS running build. False everywhere
-// except the `wiu-test` EAS profile on staging (see lib/wiuTest.ts for the three conditions).
+// except the embedded bundle of the `wiu-test` EAS build on staging (see lib/wiuTest.ts for the four conditions).
 export const WIU_TEST = wiuTestEnabled({
   flag: process.env.EXPO_PUBLIC_WIU_TEST,
   supabaseUrl: SUPABASE_URL,

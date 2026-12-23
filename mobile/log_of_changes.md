@@ -2481,3 +2481,14 @@ PR #179 is lifted. Still not built; device validation on a Samsung owed.
 - IMPORTANT (pattern), fixed: this entry.
 - IMPORTANT (acceptance), run sheet: committed now; delivered with the build.
 - IMPORTANT (acceptance), Decision Brief: later step, after the walk. Engine version capture added.
+
+### W320 review r2 (stride:task-reviewer: verification round; 0 critical, 2 important, 1 minor)
+
+- No code defect remains; the four r1 fixes verified. The two IMPORTANT items are the ticket's later
+  steps (run sheet delivered with the build; Decision Brief after the walk), not changes to make.
+- MINOR, fixed: stale "three conditions" comment in `wiuTestFlag.ts`.
+- OPERATING RULE from the review: never run `eas update` on the `wiu-test` channel. A published
+  update there would replace the embedded bundle and turn the switch off mid-test.
+- Established from code and the expo-updates typings only, not on a device: a fresh install of the
+  `wiu-test` build reads channel `wiu-test` and an embedded launch. Run sheet step 3 (the Home row
+  is present) is the on-device check.
