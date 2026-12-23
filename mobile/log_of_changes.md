@@ -2492,3 +2492,15 @@ PR #179 is lifted. Still not built; device validation on a Samsung owed.
 - Established from code and the expo-updates typings only, not on a device: a fresh install of the
   `wiu-test` build reads channel `wiu-test` and an embedded launch. Run sheet step 3 (the Home row
   is present) is the on-device check.
+
+### W320 build (2026-12-23)
+
+- EAS build `4fffabb4-78ed-420a-8974-775d73ed2bfa`, profile `wiu-test`, commit c6ef4d2, FINISHED.
+  Internal APK, package ca.vechelon, name "Vechelon (WIU test)", versionCode 8, engine 5.2.0 as
+  resolved from the lockfile at config time (the `sdk_version` telemetry field is the on-device
+  confirmation). First Android build of December: 14 of 15 remain.
+- Config checks before the build: the `wiu-test` profile resolves to the licensed ca.vechelon
+  variant; the `production` profile with the flag set fails config evaluation; `production`
+  without the flag resolves as before.
+- STATE: built, NOT validated. The switch has not run on a device. Next: the Senior PM's four-leg
+  walk per `docs/rail3/w320_run_sheet.md`, then the Decision Brief.
